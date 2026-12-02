@@ -1,115 +1,552 @@
 
-CREATE OR REPLACE FUNCTION public.find_voice_match()
-RETURNS TABLE (
-  match_id uuid,
-  partner_id uuid,
-  matched boolean
-)
-LANGUAGE plpgsql
-SECURITY DEFINER
-SET search_path = public
-AS $$
-DECLARE
-  v_user uuid := auth.uid();
-  v_partner uuid;
-  v_match uuid;
-  v_status text;
-  v_existing_match uuid;
-BEGIN
-  IF v_user IS NULL THEN
-    RAISE EXCEPTION 'Giriş yapmalısınız';
-  END IF;
+import { useEffect, useRef, useState } from "react";
+import { createClient, User } from "@supabase/supabase-js";
 
-  -- Aynı anda iki kişinin eşleşme oluşturmasını engeller.
-  PERFORM pg_advisory_xact_lock(hashtext('alo_kim_o_matching'));
+const supabase = createClient(
+  "https://iwetqhjjghsojkrmilxo.supabase.co",
+  "sb_publishable_tosVRbDQMqIXV9FdU0dIjA_vo2icPDC"
+);
 
-  -- Kullanıcının mevcut kuyruk durumunu kontrol et.
-  SELECT q.status, q.match_id
-  INTO v_status, v_existing_match
-  FROM public.voice_queue q
-  WHERE q.user_id = v_user
-  FOR UPDATE;
+type Screen = "auth" | "home" | "search" | "chat";
 
-  -- Kullanıcı hâlâ aktif bir eşleşmedeyse aynı eşleşmeyi döndür.
-  IF v_status = 'matched' AND v_existing_match IS NOT NULL THEN
-    SELECT
-      CASE
-        WHEN m.user1_id = v_user THEN m.user2_id
-        ELSE m.user1_id
-      END
-    INTO v_partner
-    FROM public.voice_matches m
-    WHERE m.id = v_existing_match
-      AND m.status = 'active';
+export default function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [screen, setScreen] = useState<Screen>("auth");
+  const [mode, setMode] = useState<"login" | "register">("register");
+  const [username, setUsername] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [gender, setGender] = useState("male");
+  const [loading, setLoading] = useState(false);
+  const [message, setMessage] = useState("");
+  const [muted, setMuted] = useState(false);
+  const [partnerName, setPartnerName] = useState("Yeni arkadaş");
+  const [searchText, setSearchText] = useState("Sana uygun biri aranıyor...");
 
-    IF v_partner IS NOT NULL THEN
-      RETURN QUERY SELECT v_existing_match, v_partner, true;
-      RETURN;
-    END IF;
-  END IF;
+  const localStream = useRef<MediaStream | null>(null);
+  const peer = useRef<RTCPeerConnection | null>(null);
+  const remoteAudio = useRef<HTMLAudioElement | null>(null);
+  const channel = useRef<any>(null);
+  const searchTimer = useRef<any>(null);
+  const pollTimer = useRef<any>(null);
+  const currentMatch = useRef<string | null>(null);
+  const partnerId = useRef<string | null>(null);
+  const searching = useRef(false);
+  const finishing = useRef(false);
+  const handledSignals = useRef(new Set<string>());
+  const signalStart = useRef<string>(new Date().toISOString());
+  const userRef = useRef<User | null>(null);
 
-  -- Kullanıcının eski kuyruk kaydını kaldır.
-  DELETE FROM public.voice_queue
-  WHERE user_id = v_user;
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => {
+      const currentUser = data.session?.user ?? null;
+      setUser(currentUser);
+      userRef.current = currentUser;
+      if (currentUser) setScreen("home");
+    });
 
-  -- Önce son 10 eşleşmede karşılaşmadığı kişileri tercih et.
-  -- Böyle biri yoksa diğer bekleyenler arasından rastgele seç.
-  SELECT q.user_id
-  INTO v_partner
-  FROM public.voice_queue q
-  WHERE q.status = 'waiting'
-    AND q.user_id <> v_user
-  ORDER BY
-    CASE
-      WHEN EXISTS (
-        SELECT 1
-        FROM (
-          SELECT vm.user1_id, vm.user2_id
-          FROM public.voice_matches vm
-          WHERE vm.user1_id = v_user
-             OR vm.user2_id = v_user
-          ORDER BY vm.created_at DESC
-          LIMIT 10
-        ) recent
-        WHERE
-          (recent.user1_id = v_user AND recent.user2_id = q.user_id)
-          OR
-          (recent.user2_id = v_user AND recent.user1_id = q.user_id)
+    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+      const currentUser = session?.user ?? null;
+      setUser(currentUser);
+      userRef.current = currentUser;
+      setScreen(currentUser ? "home" : "auth");
+    });
+
+    return () => {
+      data.subscription.unsubscribe();
+      stopEverything();
+    };
+  }, []);
+
+  function stopEverything() {
+    searching.current = false;
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    if (pollTimer.current) clearInterval(pollTimer.current);
+
+    if (channel.current) {
+      supabase.removeChannel(channel.current);
+      channel.current = null;
+    }
+
+    peer.current?.close();
+    peer.current = null;
+
+    localStream.current?.getTracks().forEach(track => track.stop());
+    localStream.current = null;
+
+    if (remoteAudio.current) remoteAudio.current.srcObject = null;
+
+    currentMatch.current = null;
+    partnerId.current = null;
+  }
+
+  async function registerOrLogin() {
+    setMessage("");
+    if (!email.trim() || !password.trim()) {
+      setMessage("E-posta ve şifreni gir.");
+      return;
+    }
+
+    if (password.length < 6) {
+      setMessage("Şifre en az 6 karakter olmalı.");
+      return;
+    }
+
+    if (mode === "register" && !username.trim()) {
+      setMessage("Bir kullanıcı adı seç.");
+      return;
+    }
+
+    setLoading(true);
+
+    try {
+      if (mode === "register") {
+        const { error } = await supabase.auth.signUp({
+          email: email.trim(),
+          password,
+          options: {
+            data: {
+              username: username.trim(),
+              gender
+            }
+          }
+        });
+
+        if (error) throw error;
+        setMessage("Hesabın oluşturuldu. Giriş yapabilirsin.");
+        setMode("login");
+      } else {
+        const { error } = await supabase.auth.signInWithPassword({
+          email: email.trim(),
+          password
+        });
+        if (error) throw error;
+      }
+    } catch (error: any) {
+      setMessage(error.message || "Bir hata oluştu.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function sendSignal(payload: any) {
+    const currentUser = userRef.current;
+    const match = currentMatch.current;
+    const partner = partnerId.current;
+
+    if (!currentUser || !match || !partner) return;
+
+    const { error } = await supabase.from("direct_voice_signals").insert({
+      match_id: match,
+      sender_id: currentUser.id,
+      receiver_id: partner,
+      payload
+    });
+
+    if (error) console.error("Sinyal gönderilemedi:", error.message);
+  }
+
+  async function handleSignal(row: any) {
+    if (!row?.id || handledSignals.current.has(row.id)) return;
+    handledSignals.current.add(row.id);
+
+    const payload = row.payload;
+    if (!payload || !peer.current) return;
+
+    try {
+      if (payload.type === "offer") {
+        await peer.current.setRemoteDescription(
+          new RTCSessionDescription(payload.offer)
+        );
+
+        const answer = await peer.current.createAnswer();
+        await peer.current.setLocalDescription(answer);
+        await sendSignal({ type: "answer", answer });
+      }
+
+      if (payload.type === "answer") {
+        if (!peer.current.currentRemoteDescription) {
+          await peer.current.setRemoteDescription(
+            new RTCSessionDescription(payload.answer)
+          );
+        }
+      }
+
+      if (payload.type === "candidate" && payload.candidate) {
+        await peer.current.addIceCandidate(
+          new RTCIceCandidate(payload.candidate)
+        );
+      }
+
+      if (payload.type === "end") {
+        await remoteEnded();
+      }
+    } catch (error) {
+      console.error("Sinyal işlenemedi:", error);
+    }
+  }
+
+  async function setupPeer(matchId: string, otherId: string) {
+    const currentUser = userRef.current;
+    if (!currentUser || !localStream.current) return;
+
+    peer.current?.close();
+
+    const connection = new RTCPeerConnection({
+      iceServers: [
+        { urls: "stun:stun.l.google.com:19302" },
+        { urls: "stun:stun1.l.google.com:19302" }
+      ]
+    });
+
+    peer.current = connection;
+
+    localStream.current.getTracks().forEach(track => {
+      connection.addTrack(track, localStream.current!);
+    });
+
+    connection.ontrack = event => {
+      if (remoteAudio.current) {
+        remoteAudio.current.srcObject = event.streams[0];
+        remoteAudio.current.play().catch(() => {});
+      }
+    };
+
+    connection.onicecandidate = event => {
+      if (event.candidate) {
+        sendSignal({
+          type: "candidate",
+          candidate: event.candidate
+        });
+      }
+    };
+
+    connection.onconnectionstatechange = () => {
+      if (
+        connection.connectionState === "failed" ||
+        connection.connectionState === "closed"
+      ) {
+        if (currentMatch.current) remoteEnded();
+      }
+    };
+
+    signalStart.current = new Date().toISOString();
+    handledSignals.current.clear();
+
+    channel.current = supabase
+      .channel("voice-" + matchId + "-" + currentUser.id)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "direct_voice_signals",
+          filter: "receiver_id=eq." + currentUser.id
+        },
+        (event: any) => {
+          if (event.new.match_id === matchId) {
+            handleSignal(event.new);
+          }
+        }
       )
-      THEN 1
-      ELSE 0
-    END,
-    random()
-  FOR UPDATE OF q SKIP LOCKED
-  LIMIT 1;
+      .subscribe();
 
-  IF v_partner IS NOT NULL THEN
-    INSERT INTO public.voice_matches(user1_id, user2_id)
-    VALUES (v_user, v_partner)
-    RETURNING id INTO v_match;
+    // Realtime bildirimi kaçarsa sinyalleri tekrar kontrol et.
+    pollTimer.current = setInterval(async () => {
+      if (!currentMatch.current) return;
 
-    UPDATE public.voice_queue
-    SET status = 'matched',
-        match_id = v_match
-    WHERE user_id = v_partner;
+      const { data } = await supabase
+        .from("direct_voice_signals")
+        .select("*")
+        .eq("match_id", matchId)
+        .eq("receiver_id", currentUser.id)
+        .gt("created_at", signalStart.current)
+        .order("created_at", { ascending: true })
+        .limit(50);
 
-    INSERT INTO public.voice_queue(user_id, status, match_id)
-    VALUES (v_user, 'matched', v_match);
+      data?.forEach(row => handleSignal(row));
+    }, 2000);
 
-    RETURN QUERY SELECT v_match, v_partner, true;
-  ELSE
-    -- Bekleyen kimse yoksa sıraya gir.
-    INSERT INTO public.voice_queue(user_id, status)
-    VALUES (v_user, 'waiting')
-    ON CONFLICT (user_id)
-    DO UPDATE SET
-      status = 'waiting',
-      match_id = NULL,
-      created_at = now();
+    // Aynı eşleşmede yalnızca bir kişi teklif oluşturur.
+    if (currentUser.id < otherId) {
+      const offer = await connection.createOffer();
+      await connection.setLocalDescription(offer);
+      await sendSignal({ type: "offer", offer });
+    }
+  }
 
-    RETURN QUERY SELECT NULL::uuid, NULL::uuid, false;
-  END IF;
-END;
-$$;
+  async function findMatch() {
+    if (!searching.current || !userRef.current) return;
 
-GRANT EXECUTE ON FUNCTION public.find_voice_match() TO authenticated;
+    setSearchText("Sana uygun biri aranıyor...");
+
+    try {
+      const { data, error } = await supabase.rpc("find_voice_match");
+      if (error) throw error;
+
+      const result = Array.isArray(data) ? data[0] : data;
+
+      if (result?.matched && result.match_id && result.partner_id) {
+        currentMatch.current = result.match_id;
+        partnerId.current = result.partner_id;
+
+        const { data: profile } = await supabase
+          .from("profiles")
+          .select("username")
+          .eq("id", result.partner_id)
+          .maybeSingle();
+
+        setPartnerName(profile?.username || "Yeni arkadaş");
+        await setupPeer(result.match_id, result.partner_id);
+
+        searching.current = false;
+        if (searchTimer.current) clearTimeout(searchTimer.current);
+        setScreen("chat");
+        return;
+      }
+
+      searchTimer.current = setTimeout(findMatch, 2500);
+    } catch (error: any) {
+      setMessage(error.message || "Eşleşme sırasında hata oluştu.");
+      searching.current = false;
+      setScreen("home");
+    }
+  }
+
+  async function startSearch() {
+    if (!userRef.current || searching.current) return;
+
+    setMessage("");
+    setScreen("search");
+    searching.current = true;
+    finishing.current = false;
+
+    try {
+      if (!localStream.current) {
+        localStream.current = await navigator.mediaDevices.getUserMedia({
+          audio: true,
+          video: false
+        });
+      }
+
+      await findMatch();
+    } catch (error: any) {
+      searching.current = false;
+      setScreen("home");
+      setMessage(
+        error.name === "NotAllowedError"
+          ? "Mikrofon izni vermen gerekiyor."
+          : "Mikrofon açılamadı: " + error.message
+      );
+    }
+  }
+
+  async function leaveDatabaseMatch() {
+    try {
+      await supabase.rpc("leave_voice_match");
+    } catch (error) {
+      console.error(error);
+    }
+  }
+
+  async function remoteEnded() {
+    if (finishing.current) return;
+    finishing.current = true;
+
+    stopEverything();
+    await leaveDatabaseMatch();
+
+    setPartnerName("Yeni arkadaş");
+    setScreen("search");
+
+    finishing.current = false;
+    startSearch();
+  }
+
+  async function nextPerson() {
+    if (finishing.current) return;
+    finishing.current = true;
+
+    await sendSignal({ type: "end" });
+    stopEverything();
+    await leaveDatabaseMatch();
+
+    finishing.current = false;
+    setScreen("search");
+    startSearch();
+  }
+
+  async function endChat() {
+    if (finishing.current) return;
+    finishing.current = true;
+
+    await sendSignal({ type: "end" });
+    stopEverything();
+    await leaveDatabaseMatch();
+
+    finishing.current = false;
+    setScreen("home");
+  }
+
+  function toggleMute() {
+    const next = !muted;
+    setMuted(next);
+    localStream.current?.getAudioTracks().forEach(track => {
+      track.enabled = !next;
+    });
+  }
+
+  async function logout() {
+    stopEverything();
+    await supabase.auth.signOut();
+    setScreen("auth");
+  }
+
+  const styles = `
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #100d10; }
+    .alo {
+      min-height: 100vh; background:
+      radial-gradient(ellipse at 50% 0%, #4b111b 0%, #190e13 42%, #100d10 75%);
+      color: #fff; font-family: Inter, system-ui, sans-serif;
+      display: flex; justify-content: center; padding: 24px 16px;
+    }
+    .wrap { width: 100%; max-width: 470px; }
+    .top { display:flex; justify-content:space-between; align-items:center; margin: 8px 0 45px; }
+    .logo { font-size: 31px; font-weight: 900; letter-spacing: -1.5px; color: #ff4052; }
+    .online { color:#ff8790; font-size:12px; border:1px solid #57212b; padding:8px 12px; border-radius:30px; }
+    .panel { background:rgba(35,24,29,.88); border:1px solid #48252e; border-radius:25px; padding:25px; box-shadow:0 20px 65px #0006; }
+    h1 { font-size:30px; letter-spacing:-1px; margin:0 0 10px; }
+    .muted { color:#b8a9ae; line-height:1.6; font-size:14px; }
+    .field { width:100%; background:#160f13; border:1px solid #493039; border-radius:13px; padding:15px; color:white; font-size:15px; outline:none; margin-top:12px; }
+    .field:focus { border-color:#ff4052; }
+    .btn { width:100%; border:0; border-radius:14px; padding:16px; background:linear-gradient(110deg,#ff3049,#d80d36); color:white; font-weight:800; font-size:15px; cursor:pointer; margin-top:15px; box-shadow:0 8px 25px #e51c3d38; }
+    .btn:disabled { opacity:.5; cursor:wait; }
+    .secondary { background:#302027; border:1px solid #59313b; box-shadow:none; }
+    .gender { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:15px; }
+    .gender button { border:1px solid #50313a; border-radius:15px; background:#1b1217; color:white; padding:17px 8px; cursor:pointer; }
+    .gender button.active { border-color:#ff4052; background:#421a25; box-shadow:inset 0 0 0 1px #ff4052; }
+    .avatar { width:100px; height:100px; border-radius:50%; background:linear-gradient(145deg,#ff5365,#75172b); display:flex; align-items:center; justify-content:center; font-size:46px; margin:20px auto; box-shadow:0 0 45px #ff304933; }
+    .center { text-align:center; }
+    .switch { color:#ff7886; cursor:pointer; background:none; border:0; font-size:14px; margin-top:20px; }
+    .error { color:#ff8994; font-size:13px; margin-top:12px; }
+    .wave { display:flex; align-items:center; justify-content:center; gap:6px; height:75px; margin:30px 0; }
+    .wave span { width:6px; border-radius:8px; background:#ff4052; animation:wave 1s ease-in-out infinite; }
+    .wave span:nth-child(1),.wave span:nth-child(9) {height:18px;animation-delay:.1s}
+    .wave span:nth-child(2),.wave span:nth-child(8) {height:32px;animation-delay:.2s}
+    .wave span:nth-child(3),.wave span:nth-child(7) {height:48px;animation-delay:.3s}
+    .wave span:nth-child(4),.wave span:nth-child(6) {height:58px;animation-delay:.4s}
+    .wave span:nth-child(5) {height:68px;animation-delay:.5s}
+    @keyframes wave { 0%,100% {transform:scaleY(.45);opacity:.55} 50% {transform:scaleY(1);opacity:1} }
+    .actions { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:20px; }
+    .actions .btn { margin:0; }
+    .small { font-size:12px; color:#a9979e; }
+  `;
+
+  return (
+    <div className="alo">
+      <style>{styles}</style>
+      <audio ref={remoteAudio} autoPlay />
+      <div className="wrap">
+        <div className="top">
+          <div className="logo">AloKimo<span style={{color:"white"}}>.</span></div>
+          <div className="online">● Sesli sohbet</div>
+        </div>
+
+        {screen === "auth" && (
+          <div className="panel">
+            <h1>{mode === "register" ? "Aramıza katıl!" : "Tekrar hoş geldin."}</h1>
+            <p className="muted">
+              Yeni insanlarla tanış, sesli sohbet et ve yeni arkadaşlıklar kur.
+            </p>
+
+            {mode === "register" && (
+              <>
+                <input className="field" placeholder="Kullanıcı adın"
+                  value={username} onChange={e => setUsername(e.target.value)} />
+                <p className="muted" style={{marginTop:20}}>Cinsiyetini seç</p>
+                <div className="gender">
+                  <button className={gender === "male" ? "active" : ""}
+                    onClick={() => setGender("male")}>
+                    <div style={{fontSize:30}}>👨</div> Erkek
+                  </button>
+                  <button className={gender === "female" ? "active" : ""}
+                    onClick={() => setGender("female")}>
+                    <div style={{fontSize:30}}>👩</div> Kadın
+                  </button>
+                </div>
+              </>
+            )}
+
+            <input className="field" type="email" placeholder="E-posta adresin"
+              value={email} onChange={e => setEmail(e.target.value)} />
+            <input className="field" type="password" placeholder="Şifren"
+              value={password} onChange={e => setPassword(e.target.value)} />
+
+            {message && <div className="error">{message}</div>}
+
+            <button className="btn" disabled={loading} onClick={registerOrLogin}>
+              {loading ? "Bekle..." : mode === "register" ? "HESAP OLUŞTUR" : "GİRİŞ YAP"}
+            </button>
+
+            <div className="center">
+              <button className="switch" onClick={() => {
+                setMode(mode === "register" ? "login" : "register");
+                setMessage("");
+              }}>
+                {mode === "register" ? "Zaten hesabın var mı? Giriş yap" : "Hesabın yok mu? Kayıt ol"}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {screen === "home" && (
+          <div className="panel center">
+            <div className="avatar">🎧</div>
+            <h1>Merhaba, {user?.user_metadata?.username || "Hoş geldin"}!</h1>
+            <p className="muted">Yeni biriyle tanışmaya hazır mısın?</p>
+            <button className="btn" onClick={startSearch}>✦ SOHBETE BAŞLA</button>
+            {message && <div className="error">{message}</div>}
+            <button className="switch" onClick={logout}>Hesaptan çıkış yap</button>
+          </div>
+        )}
+
+        {screen === "search" && (
+          <div className="panel center">
+            <div className="avatar">🎙️</div>
+            <h1>Birini buluyoruz</h1>
+            <p className="muted">{searchText}</p>
+            <div className="wave">
+              {Array.from({length:9}).map((_,i)=><span key={i}/>)}
+            </div>
+            <p className="small">Bağlantı kurulana kadar bekle...</p>
+            <button className="btn secondary" onClick={endChat}>ARAMAYI İPTAL ET</button>
+          </div>
+        )}
+
+        {screen === "chat" && (
+          <div className="panel center">
+            <div className="online">● Bağlantı kuruldu</div>
+            <div className="avatar">👤</div>
+            <h1>{partnerName}</h1>
+            <p className="muted">Şu anda biriyle sesli sohbet ediyorsun.</p>
+            <div className="wave">
+              {Array.from({length:9}).map((_,i)=><span key={i}/>)}
+            </div>
+            <div className="actions">
+              <button className="btn secondary" onClick={toggleMute}>
+                {muted ? "🔇 Mikrofonu aç" : "🎙️ Mikrofonu kapat"}
+              </button>
+              <button className="btn" onClick={nextPerson}>⏭ Sonraki kişi</button>
+            </div>
+            <button className="btn secondary" onClick={endChat}>Sohbeti bitir</button>
+          </div>
+        )}
+
+        <p className="center small" style={{marginTop:25}}>
+          AloKimo · Yeni insanlarla tanışmanın kolay yolu
+        </p>
+      </div>
+    </div>
+  );
+}
