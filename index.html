@@ -1,552 +1,310 @@
 
-import { useEffect, useRef, useState } from "react";
-import { createClient, User } from "@supabase/supabase-js";
-
-const supabase = createClient(
-  "https://iwetqhjjghsojkrmilxo.supabase.co",
-  "sb_publishable_tosVRbDQMqIXV9FdU0dIjA_vo2icPDC"
-);
-
-type Screen = "auth" | "home" | "search" | "chat";
-
-export default function App() {
-  const [user, setUser] = useState<User | null>(null);
-  const [screen, setScreen] = useState<Screen>("auth");
-  const [mode, setMode] = useState<"login" | "register">("register");
-  const [username, setUsername] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [gender, setGender] = useState("male");
-  const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState("");
-  const [muted, setMuted] = useState(false);
-  const [partnerName, setPartnerName] = useState("Yeni arkadaş");
-  const [searchText, setSearchText] = useState("Sana uygun biri aranıyor...");
-
-  const localStream = useRef<MediaStream | null>(null);
-  const peer = useRef<RTCPeerConnection | null>(null);
-  const remoteAudio = useRef<HTMLAudioElement | null>(null);
-  const channel = useRef<any>(null);
-  const searchTimer = useRef<any>(null);
-  const pollTimer = useRef<any>(null);
-  const currentMatch = useRef<string | null>(null);
-  const partnerId = useRef<string | null>(null);
-  const searching = useRef(false);
-  const finishing = useRef(false);
-  const handledSignals = useRef(new Set<string>());
-  const signalStart = useRef<string>(new Date().toISOString());
-  const userRef = useRef<User | null>(null);
-
-  useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
-      const currentUser = data.session?.user ?? null;
-      setUser(currentUser);
-      userRef.current = currentUser;
-      if (currentUser) setScreen("home");
-    });
-
-    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-      const currentUser = session?.user ?? null;
-      setUser(currentUser);
-      userRef.current = currentUser;
-      setScreen(currentUser ? "home" : "auth");
-    });
-
-    return () => {
-      data.subscription.unsubscribe();
-      stopEverything();
-    };
-  }, []);
-
-  function stopEverything() {
-    searching.current = false;
-    if (searchTimer.current) clearTimeout(searchTimer.current);
-    if (pollTimer.current) clearInterval(pollTimer.current);
-
-    if (channel.current) {
-      supabase.removeChannel(channel.current);
-      channel.current = null;
-    }
-
-    peer.current?.close();
-    peer.current = null;
-
-    localStream.current?.getTracks().forEach(track => track.stop());
-    localStream.current = null;
-
-    if (remoteAudio.current) remoteAudio.current.srcObject = null;
-
-    currentMatch.current = null;
-    partnerId.current = null;
-  }
-
-  async function registerOrLogin() {
-    setMessage("");
-    if (!email.trim() || !password.trim()) {
-      setMessage("E-posta ve şifreni gir.");
-      return;
-    }
-
-    if (password.length < 6) {
-      setMessage("Şifre en az 6 karakter olmalı.");
-      return;
-    }
-
-    if (mode === "register" && !username.trim()) {
-      setMessage("Bir kullanıcı adı seç.");
-      return;
-    }
-
-    setLoading(true);
-
-    try {
-      if (mode === "register") {
-        const { error } = await supabase.auth.signUp({
-          email: email.trim(),
-          password,
-          options: {
-            data: {
-              username: username.trim(),
-              gender
-            }
-          }
-        });
-
-        if (error) throw error;
-        setMessage("Hesabın oluşturuldu. Giriş yapabilirsin.");
-        setMode("login");
-      } else {
-        const { error } = await supabase.auth.signInWithPassword({
-          email: email.trim(),
-          password
-        });
-        if (error) throw error;
-      }
-    } catch (error: any) {
-      setMessage(error.message || "Bir hata oluştu.");
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function sendSignal(payload: any) {
-    const currentUser = userRef.current;
-    const match = currentMatch.current;
-    const partner = partnerId.current;
-
-    if (!currentUser || !match || !partner) return;
-
-    const { error } = await supabase.from("direct_voice_signals").insert({
-      match_id: match,
-      sender_id: currentUser.id,
-      receiver_id: partner,
-      payload
-    });
-
-    if (error) console.error("Sinyal gönderilemedi:", error.message);
-  }
-
-  async function handleSignal(row: any) {
-    if (!row?.id || handledSignals.current.has(row.id)) return;
-    handledSignals.current.add(row.id);
-
-    const payload = row.payload;
-    if (!payload || !peer.current) return;
-
-    try {
-      if (payload.type === "offer") {
-        await peer.current.setRemoteDescription(
-          new RTCSessionDescription(payload.offer)
-        );
-
-        const answer = await peer.current.createAnswer();
-        await peer.current.setLocalDescription(answer);
-        await sendSignal({ type: "answer", answer });
-      }
-
-      if (payload.type === "answer") {
-        if (!peer.current.currentRemoteDescription) {
-          await peer.current.setRemoteDescription(
-            new RTCSessionDescription(payload.answer)
-          );
-        }
-      }
-
-      if (payload.type === "candidate" && payload.candidate) {
-        await peer.current.addIceCandidate(
-          new RTCIceCandidate(payload.candidate)
-        );
-      }
-
-      if (payload.type === "end") {
-        await remoteEnded();
-      }
-    } catch (error) {
-      console.error("Sinyal işlenemedi:", error);
-    }
-  }
-
-  async function setupPeer(matchId: string, otherId: string) {
-    const currentUser = userRef.current;
-    if (!currentUser || !localStream.current) return;
-
-    peer.current?.close();
-
-    const connection = new RTCPeerConnection({
-      iceServers: [
-        { urls: "stun:stun.l.google.com:19302" },
-        { urls: "stun:stun1.l.google.com:19302" }
-      ]
-    });
-
-    peer.current = connection;
-
-    localStream.current.getTracks().forEach(track => {
-      connection.addTrack(track, localStream.current!);
-    });
-
-    connection.ontrack = event => {
-      if (remoteAudio.current) {
-        remoteAudio.current.srcObject = event.streams[0];
-        remoteAudio.current.play().catch(() => {});
-      }
-    };
-
-    connection.onicecandidate = event => {
-      if (event.candidate) {
-        sendSignal({
-          type: "candidate",
-          candidate: event.candidate
-        });
-      }
-    };
-
-    connection.onconnectionstatechange = () => {
-      if (
-        connection.connectionState === "failed" ||
-        connection.connectionState === "closed"
-      ) {
-        if (currentMatch.current) remoteEnded();
-      }
-    };
-
-    signalStart.current = new Date().toISOString();
-    handledSignals.current.clear();
-
-    channel.current = supabase
-      .channel("voice-" + matchId + "-" + currentUser.id)
-      .on(
-        "postgres_changes",
-        {
-          event: "INSERT",
-          schema: "public",
-          table: "direct_voice_signals",
-          filter: "receiver_id=eq." + currentUser.id
-        },
-        (event: any) => {
-          if (event.new.match_id === matchId) {
-            handleSignal(event.new);
-          }
-        }
-      )
-      .subscribe();
-
-    // Realtime bildirimi kaçarsa sinyalleri tekrar kontrol et.
-    pollTimer.current = setInterval(async () => {
-      if (!currentMatch.current) return;
-
-      const { data } = await supabase
-        .from("direct_voice_signals")
-        .select("*")
-        .eq("match_id", matchId)
-        .eq("receiver_id", currentUser.id)
-        .gt("created_at", signalStart.current)
-        .order("created_at", { ascending: true })
-        .limit(50);
-
-      data?.forEach(row => handleSignal(row));
-    }, 2000);
-
-    // Aynı eşleşmede yalnızca bir kişi teklif oluşturur.
-    if (currentUser.id < otherId) {
-      const offer = await connection.createOffer();
-      await connection.setLocalDescription(offer);
-      await sendSignal({ type: "offer", offer });
-    }
-  }
-
-  async function findMatch() {
-    if (!searching.current || !userRef.current) return;
-
-    setSearchText("Sana uygun biri aranıyor...");
-
-    try {
-      const { data, error } = await supabase.rpc("find_voice_match");
-      if (error) throw error;
-
-      const result = Array.isArray(data) ? data[0] : data;
-
-      if (result?.matched && result.match_id && result.partner_id) {
-        currentMatch.current = result.match_id;
-        partnerId.current = result.partner_id;
-
-        const { data: profile } = await supabase
-          .from("profiles")
-          .select("username")
-          .eq("id", result.partner_id)
-          .maybeSingle();
-
-        setPartnerName(profile?.username || "Yeni arkadaş");
-        await setupPeer(result.match_id, result.partner_id);
-
-        searching.current = false;
-        if (searchTimer.current) clearTimeout(searchTimer.current);
-        setScreen("chat");
-        return;
-      }
-
-      searchTimer.current = setTimeout(findMatch, 2500);
-    } catch (error: any) {
-      setMessage(error.message || "Eşleşme sırasında hata oluştu.");
-      searching.current = false;
-      setScreen("home");
-    }
-  }
-
-  async function startSearch() {
-    if (!userRef.current || searching.current) return;
-
-    setMessage("");
-    setScreen("search");
-    searching.current = true;
-    finishing.current = false;
-
-    try {
-      if (!localStream.current) {
-        localStream.current = await navigator.mediaDevices.getUserMedia({
-          audio: true,
-          video: false
-        });
-      }
-
-      await findMatch();
-    } catch (error: any) {
-      searching.current = false;
-      setScreen("home");
-      setMessage(
-        error.name === "NotAllowedError"
-          ? "Mikrofon izni vermen gerekiyor."
-          : "Mikrofon açılamadı: " + error.message
-      );
-    }
-  }
-
-  async function leaveDatabaseMatch() {
-    try {
-      await supabase.rpc("leave_voice_match");
-    } catch (error) {
-      console.error(error);
-    }
-  }
-
-  async function remoteEnded() {
-    if (finishing.current) return;
-    finishing.current = true;
-
-    stopEverything();
-    await leaveDatabaseMatch();
-
-    setPartnerName("Yeni arkadaş");
-    setScreen("search");
-
-    finishing.current = false;
-    startSearch();
-  }
-
-  async function nextPerson() {
-    if (finishing.current) return;
-    finishing.current = true;
-
-    await sendSignal({ type: "end" });
-    stopEverything();
-    await leaveDatabaseMatch();
-
-    finishing.current = false;
-    setScreen("search");
-    startSearch();
-  }
-
-  async function endChat() {
-    if (finishing.current) return;
-    finishing.current = true;
-
-    await sendSignal({ type: "end" });
-    stopEverything();
-    await leaveDatabaseMatch();
-
-    finishing.current = false;
-    setScreen("home");
-  }
-
-  function toggleMute() {
-    const next = !muted;
-    setMuted(next);
-    localStream.current?.getAudioTracks().forEach(track => {
-      track.enabled = !next;
-    });
-  }
-
-  async function logout() {
-    stopEverything();
-    await supabase.auth.signOut();
-    setScreen("auth");
-  }
-
-  const styles = `
-    * { box-sizing: border-box; }
-    body { margin: 0; background: #100d10; }
-    .alo {
-      min-height: 100vh; background:
-      radial-gradient(ellipse at 50% 0%, #4b111b 0%, #190e13 42%, #100d10 75%);
-      color: #fff; font-family: Inter, system-ui, sans-serif;
-      display: flex; justify-content: center; padding: 24px 16px;
-    }
-    .wrap { width: 100%; max-width: 470px; }
-    .top { display:flex; justify-content:space-between; align-items:center; margin: 8px 0 45px; }
-    .logo { font-size: 31px; font-weight: 900; letter-spacing: -1.5px; color: #ff4052; }
-    .online { color:#ff8790; font-size:12px; border:1px solid #57212b; padding:8px 12px; border-radius:30px; }
-    .panel { background:rgba(35,24,29,.88); border:1px solid #48252e; border-radius:25px; padding:25px; box-shadow:0 20px 65px #0006; }
-    h1 { font-size:30px; letter-spacing:-1px; margin:0 0 10px; }
-    .muted { color:#b8a9ae; line-height:1.6; font-size:14px; }
-    .field { width:100%; background:#160f13; border:1px solid #493039; border-radius:13px; padding:15px; color:white; font-size:15px; outline:none; margin-top:12px; }
-    .field:focus { border-color:#ff4052; }
-    .btn { width:100%; border:0; border-radius:14px; padding:16px; background:linear-gradient(110deg,#ff3049,#d80d36); color:white; font-weight:800; font-size:15px; cursor:pointer; margin-top:15px; box-shadow:0 8px 25px #e51c3d38; }
-    .btn:disabled { opacity:.5; cursor:wait; }
-    .secondary { background:#302027; border:1px solid #59313b; box-shadow:none; }
-    .gender { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:15px; }
-    .gender button { border:1px solid #50313a; border-radius:15px; background:#1b1217; color:white; padding:17px 8px; cursor:pointer; }
-    .gender button.active { border-color:#ff4052; background:#421a25; box-shadow:inset 0 0 0 1px #ff4052; }
-    .avatar { width:100px; height:100px; border-radius:50%; background:linear-gradient(145deg,#ff5365,#75172b); display:flex; align-items:center; justify-content:center; font-size:46px; margin:20px auto; box-shadow:0 0 45px #ff304933; }
-    .center { text-align:center; }
-    .switch { color:#ff7886; cursor:pointer; background:none; border:0; font-size:14px; margin-top:20px; }
-    .error { color:#ff8994; font-size:13px; margin-top:12px; }
-    .wave { display:flex; align-items:center; justify-content:center; gap:6px; height:75px; margin:30px 0; }
-    .wave span { width:6px; border-radius:8px; background:#ff4052; animation:wave 1s ease-in-out infinite; }
-    .wave span:nth-child(1),.wave span:nth-child(9) {height:18px;animation-delay:.1s}
-    .wave span:nth-child(2),.wave span:nth-child(8) {height:32px;animation-delay:.2s}
-    .wave span:nth-child(3),.wave span:nth-child(7) {height:48px;animation-delay:.3s}
-    .wave span:nth-child(4),.wave span:nth-child(6) {height:58px;animation-delay:.4s}
-    .wave span:nth-child(5) {height:68px;animation-delay:.5s}
-    @keyframes wave { 0%,100% {transform:scaleY(.45);opacity:.55} 50% {transform:scaleY(1);opacity:1} }
-    .actions { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:20px; }
-    .actions .btn { margin:0; }
-    .small { font-size:12px; color:#a9979e; }
-  `;
-
-  return (
-    <div className="alo">
-      <style>{styles}</style>
-      <audio ref={remoteAudio} autoPlay />
-      <div className="wrap">
-        <div className="top">
-          <div className="logo">AloKimo<span style={{color:"white"}}>.</span></div>
-          <div className="online">● Sesli sohbet</div>
-        </div>
-
-        {screen === "auth" && (
-          <div className="panel">
-            <h1>{mode === "register" ? "Aramıza katıl!" : "Tekrar hoş geldin."}</h1>
-            <p className="muted">
-              Yeni insanlarla tanış, sesli sohbet et ve yeni arkadaşlıklar kur.
-            </p>
-
-            {mode === "register" && (
-              <>
-                <input className="field" placeholder="Kullanıcı adın"
-                  value={username} onChange={e => setUsername(e.target.value)} />
-                <p className="muted" style={{marginTop:20}}>Cinsiyetini seç</p>
-                <div className="gender">
-                  <button className={gender === "male" ? "active" : ""}
-                    onClick={() => setGender("male")}>
-                    <div style={{fontSize:30}}>👨</div> Erkek
-                  </button>
-                  <button className={gender === "female" ? "active" : ""}
-                    onClick={() => setGender("female")}>
-                    <div style={{fontSize:30}}>👩</div> Kadın
-                  </button>
-                </div>
-              </>
-            )}
-
-            <input className="field" type="email" placeholder="E-posta adresin"
-              value={email} onChange={e => setEmail(e.target.value)} />
-            <input className="field" type="password" placeholder="Şifren"
-              value={password} onChange={e => setPassword(e.target.value)} />
-
-            {message && <div className="error">{message}</div>}
-
-            <button className="btn" disabled={loading} onClick={registerOrLogin}>
-              {loading ? "Bekle..." : mode === "register" ? "HESAP OLUŞTUR" : "GİRİŞ YAP"}
-            </button>
-
-            <div className="center">
-              <button className="switch" onClick={() => {
-                setMode(mode === "register" ? "login" : "register");
-                setMessage("");
-              }}>
-                {mode === "register" ? "Zaten hesabın var mı? Giriş yap" : "Hesabın yok mu? Kayıt ol"}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {screen === "home" && (
-          <div className="panel center">
-            <div className="avatar">🎧</div>
-            <h1>Merhaba, {user?.user_metadata?.username || "Hoş geldin"}!</h1>
-            <p className="muted">Yeni biriyle tanışmaya hazır mısın?</p>
-            <button className="btn" onClick={startSearch}>✦ SOHBETE BAŞLA</button>
-            {message && <div className="error">{message}</div>}
-            <button className="switch" onClick={logout}>Hesaptan çıkış yap</button>
-          </div>
-        )}
-
-        {screen === "search" && (
-          <div className="panel center">
-            <div className="avatar">🎙️</div>
-            <h1>Birini buluyoruz</h1>
-            <p className="muted">{searchText}</p>
-            <div className="wave">
-              {Array.from({length:9}).map((_,i)=><span key={i}/>)}
-            </div>
-            <p className="small">Bağlantı kurulana kadar bekle...</p>
-            <button className="btn secondary" onClick={endChat}>ARAMAYI İPTAL ET</button>
-          </div>
-        )}
-
-        {screen === "chat" && (
-          <div className="panel center">
-            <div className="online">● Bağlantı kuruldu</div>
-            <div className="avatar">👤</div>
-            <h1>{partnerName}</h1>
-            <p className="muted">Şu anda biriyle sesli sohbet ediyorsun.</p>
-            <div className="wave">
-              {Array.from({length:9}).map((_,i)=><span key={i}/>)}
-            </div>
-            <div className="actions">
-              <button className="btn secondary" onClick={toggleMute}>
-                {muted ? "🔇 Mikrofonu aç" : "🎙️ Mikrofonu kapat"}
-              </button>
-              <button className="btn" onClick={nextPerson}>⏭ Sonraki kişi</button>
-            </div>
-            <button className="btn secondary" onClick={endChat}>Sohbeti bitir</button>
-          </div>
-        )}
-
-        <p className="center small" style={{marginTop:25}}>
-          AloKimo · Yeni insanlarla tanışmanın kolay yolu
-        </p>
-      </div>
-    </div>
-  );
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AloKimo - Rastgele Sesli Sohbet</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#100c10;color:white;font-family:Arial,sans-serif}
+.app{min-height:100vh;background:radial-gradient(circle at top,#501421,#180e13 48%,#100c10);padding:25px 18px}
+.container{max-width:460px;margin:auto}
+header{display:flex;justify-content:space-between;align-items:center;margin:15px 0 65px}
+.logo{font-size:32px;font-weight:900;color:#ff4055;letter-spacing:-2px}
+.status{font-size:12px;color:#ff9aa5;border:1px solid #63303a;padding:9px 13px;border-radius:30px}
+.card{background:#21171c;border:1px solid #482832;border-radius:25px;padding:28px 23px;box-shadow:0 20px 60px #0007}
+h1{font-size:29px;margin:0 0 12px;letter-spacing:-1px}
+p{color:#b9aab0;line-height:1.6;font-size:14px}
+input{width:100%;padding:16px;margin-top:12px;background:#140f12;border:1px solid #50313a;border-radius:13px;color:white;font-size:15px;outline:none}
+input:focus{border-color:#ff4055}
+button{cursor:pointer}
+.main{width:100%;border:0;border-radius:14px;padding:17px;background:linear-gradient(110deg,#ff4055,#cf1237);color:white;font-size:15px;font-weight:900;margin-top:18px;box-shadow:0 8px 25px #ff304333}
+.secondary{background:#342128;border:1px solid #5b3540;box-shadow:none}
+.gender{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:15px 0}
+.gender button{background:#171014;border:1px solid #51323c;color:white;padding:17px;border-radius:15px;font-size:15px}
+.gender button.active{border:2px solid #ff4055;background:#471c28}
+.gender span{display:block;font-size:32px;margin-bottom:7px}
+.center{text-align:center}
+.avatar{width:115px;height:115px;border-radius:50%;margin:25px auto;background:linear-gradient(140deg,#ff5366,#76172e);display:flex;align-items:center;justify-content:center;font-size:48px;box-shadow:0 0 45px #ff304933}
+.hidden{display:none!important}
+.switch{background:none;border:0;color:#ff8593;margin-top:20px}
+.error{color:#ff8995;font-size:13px;margin-top:12px}
+.wave{display:flex;justify-content:center;align-items:center;gap:6px;height:80px;margin:25px}
+.wave i{width:6px;border-radius:10px;background:#ff4055;animation:wave .8s infinite alternate}
+.wave i:nth-child(1),.wave i:nth-child(9){height:18px}
+.wave i:nth-child(2),.wave i:nth-child(8){height:32px}
+.wave i:nth-child(3),.wave i:nth-child(7){height:48px}
+.wave i:nth-child(4),.wave i:nth-child(6){height:60px}
+.wave i:nth-child(5){height:72px}
+@keyframes wave{to{transform:scaleY(.35);opacity:.5}}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+footer{text-align:center;color:#796971;font-size:12px;margin-top:25px}
+</style>
+</head>
+<body>
+<div class="app">
+<div class="container">
+<header>
+<div class="logo">AloKimo.</div>
+<div class="status">● SESLİ SOHBET</div>
+</header>
+
+<section id="auth" class="card">
+<h1 id="authTitle">Aramıza katıl!</h1>
+<p>Yeni insanlarla tanış, sesli sohbet et ve arkadaşlıklar kur.</p>
+
+<div id="registerFields">
+<input id="username" placeholder="Kullanıcı adın">
+<p>Cinsiyetini seç</p>
+<div class="gender">
+<button id="male" class="active" onclick="chooseGender('male')"><span>👨</span>Erkek</button>
+<button id="female" onclick="chooseGender('female')"><span>👩</span>Kadın</button>
+</div>
+</div>
+
+<input id="email" type="email" placeholder="E-posta adresin">
+<input id="password" type="password" placeholder="Şifren (en az 6 karakter)">
+<div id="authError" class="error"></div>
+<button class="main" id="authButton" onclick="authenticate()">HESAP OLUŞTUR</button>
+<div class="center">
+<button class="switch" id="switchButton" onclick="switchMode()">Zaten hesabın var mı? Giriş yap</button>
+</div>
+</section>
+
+<section id="home" class="card center hidden">
+<div class="avatar">🎧</div>
+<h1>Hoş geldin!</h1>
+<p>Yeni biriyle tanışmaya hazır mısın?</p>
+<button class="main" onclick="startSearch()">✦ SOHBETE BAŞLA</button>
+<button class="switch" onclick="logout()">Hesaptan çıkış yap</button>
+</section>
+
+<section id="search" class="card center hidden">
+<div class="avatar">🎙️</div>
+<h1>Birini buluyoruz</h1>
+<p>Rastgele bir kullanıcı aranıyor...</p>
+<div class="wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<p id="searchMessage">Bağlantı bekleniyor...</p>
+<button class="main secondary" onclick="endSearch()">ARAMAYI İPTAL ET</button>
+</section>
+
+<section id="chat" class="card center hidden">
+<div class="status">● BAĞLANTI KURULDU</div>
+<div class="avatar">👤</div>
+<h1 id="partnerName">Yeni arkadaş</h1>
+<p>Şu anda biriyle sesli sohbet ediyorsun.</p>
+<div class="wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<div class="actions">
+<button class="main secondary" onclick="toggleMute()" id="muteButton">🎙️ Mikrofonu kapat</button>
+<button class="main" onclick="nextPerson()">⏭ Sonraki kişi</button>
+</div>
+<button class="main secondary" onclick="endChat()">Sohbeti bitir</button>
+</section>
+<footer>AloKimo · Yeni insanlarla tanış</footer>
+<audio id="remoteAudio" autoplay></audio>
+</div>
+</div>
+
+<script>
+const SUPABASE_URL="https://iwetqhjjghsojkrmilxo.supabase.co";
+const SUPABASE_KEY="sb_publishable_tosVRv9FdU0dIjA_vo2icPDC";
+const db=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+
+let gender="male",mode="register",currentUser=null;
+let stream=null,pc=null,matchId=null,partnerId=null;
+let channel=null,searching=false,muted=false;
+let searchTimer=null,pollTimer=null,handled=new Set(),finishing=false;
+
+function show(id){
+ ["auth","home","search","chat"].forEach(x=>document.getElementById(x).classList.add("hidden"));
+ document.getElementById(id).classList.remove("hidden");
 }
+function chooseGender(value){
+ gender=value;
+ document.getElementById("male").classList.toggle("active",value==="male");
+ document.getElementById("female").classList.toggle("active",value==="female");
+}
+function switchMode(){
+ mode=mode==="register"?"login":"register";
+ document.getElementById("registerFields").classList.toggle("hidden",mode==="login");
+ document.getElementById("authTitle").textContent=mode==="register"?"Aramıza katıl!":"Tekrar hoş geldin.";
+ document.getElementById("authButton").textContent=mode==="register"?"HESAP OLUŞTUR":"GİRİŞ YAP";
+ document.getElementById("switchButton").textContent=mode==="register"?"Zaten hesabın var mı? Giriş yap":"Hesabın yok mu? Kayıt ol";
+ document.getElementById("authError").textContent="";
+}
+async function authenticate(){
+ const email=document.getElementById("email").value.trim();
+ const password=document.getElementById("password").value;
+ const username=document.getElementById("username").value.trim();
+ const error=document.getElementById("authError");
+ error.textContent="";
+ if(!email||password.length<6){error.textContent="E-posta ve en az 6 karakterli şifre gir.";return}
+ if(mode==="register"&&!username){error.textContent="Kullanıcı adı gir.";return}
+ document.getElementById("authButton").disabled=true;
+ try{
+  if(mode==="register"){
+   const {data,error:e}=await db.auth.signUp({
+    email,password,options:{data:{username,gender}}
+   });
+   if(e)throw e;
+   if(data.session){currentUser=data.user;show("home")}
+   else{error.textContent="Hesabın oluşturuldu. E-posta onayı gerekiyorsa onayla, sonra giriş yap.";switchMode()}
+  }else{
+   const {data,error:e}=await db.auth.signInWithPassword({email,password});
+   if(e)throw e;
+   currentUser=data.user;show("home");
+  }
+ }catch(e){error.textContent=e.message}
+ finally{document.getElementById("authButton").disabled=false}
+}
+async function loadUser(){
+ const {data}=await db.auth.getSession();
+ currentUser=data.session?.user||null;
+ show(currentUser?"home":"auth");
+}
+async function send(payload){
+ if(!currentUser||!matchId||!partnerId)return;
+ const {error}=await db.from("direct_voice_signals").insert({
+  match_id:matchId,sender_id:currentUser.id,receiver_id:partnerId,payload
+ });
+ if(error)console.error(error);
+}
+async function handleSignal(row){
+ if(!row?.id||handled.has(row.id))return;
+ handled.add(row.id);
+ if(!pc||row.match_id!==matchId)return;
+ const p=row.payload;
+ try{
+  if(p.type==="offer"){
+   await pc.setRemoteDescription(p.offer);
+   const answer=await pc.createAnswer();
+   await pc.setLocalDescription(answer);
+   await send({type:"answer",answer});
+  }else if(p.type==="answer"){
+   if(!pc.currentRemoteDescription)await pc.setRemoteDescription(p.answer);
+  }else if(p.type==="candidate"&&p.candidate){
+   await pc.addIceCandidate(p.candidate);
+  }else if(p.type==="end"){
+   await remoteEnded();
+  }
+ }catch(e){console.error("Sinyal hatası",e)}
+}
+async function setupPeer(){
+ const id=currentUser.id;
+ pc=new RTCPeerConnection({iceServers:[
+  {urls:"stun:stun.l.google.com:19302"},
+  {urls:"stun:stun1.l.google.com:19302"}
+ ]});
+ stream.getTracks().forEach(t=>pc.addTrack(t,stream));
+ pc.ontrack=e=>{
+  const audio=document.getElementById("remoteAudio");
+  audio.srcObject=e.streams[0];audio.play().catch(()=>{});
+ };
+ pc.onicecandidate=e=>{if(e.candidate)send({type:"candidate",candidate:e.candidate})};
+ pc.onconnectionstatechange=()=>{
+  if(["failed","closed"].includes(pc.connectionState)&&matchId)remoteEnded();
+ };
+ channel=db.channel("voice-"+matchId+"-"+id)
+ .on("postgres_changes",{event:"INSERT",schema:"public",table:"direct_voice_signals",filter:"receiver_id=eq."+id},e=>{
+  if(e.new.match_id===matchId)handleSignal(e.new);
+ }).subscribe();
+
+ pollTimer=setInterval(async()=>{
+  if(!matchId)return;
+  const {data}=await db.from("direct_voice_signals").select("*")
+   .eq("match_id",matchId).eq("receiver_id",id)
+   .order("created_at",{ascending:true}).limit(100);
+  data?.forEach(handleSignal);
+ },2000);
+
+ if(id<partnerId){
+  const offer=await pc.createOffer();
+  await pc.setLocalDescription(offer);
+  await send({type:"offer",offer});
+ }
+}
+async function findMatch(){
+ if(!searching)return;
+ try{
+  const {data,error}=await db.rpc("find_voice_match");
+  if(error)throw error;
+  const result=Array.isArray(data)?data[0]:data;
+  if(result?.matched&&result.match_id&&result.partner_id){
+   matchId=result.match_id;partnerId=result.partner_id;
+   const {data:profile}=await db.from("profiles").select("username").eq("id",partnerId).maybeSingle();
+   document.getElementById("partnerName").textContent=profile?.username||"Yeni arkadaş";
+   await setupPeer();
+   searching=false;show("chat");
+  }else searchTimer=setTimeout(findMatch,2500);
+ }catch(e){
+  document.getElementById("searchMessage").textContent=e.message;
+  searching=false;show("home");
+ }
+}
+async function startSearch(){
+ if(!currentUser||searching)return;
+ show("search");searching=true;finishing=false;
+ try{
+  if(!stream)stream=await navigator.mediaDevices.getUserMedia({audio:true,video:false});
+  await findMatch();
+ }catch(e){
+  searching=false;show("home");
+  alert("Mikrofon izni gerekli: "+e.message);
+ }
+}
+async function leaveMatch(){
+ try{await db.rpc("leave_voice_match")}catch(e){console.error(e)}
+}
+function cleanup(){
+ searching=false;
+ clearTimeout(searchTimer);clearInterval(pollTimer);
+ if(channel){db.removeChannel(channel);channel=null}
+ if(pc){pc.onconnectionstatechange=null;pc.close();pc=null}
+ if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
+ document.getElementById("remoteAudio").srcObject=null;
+ matchId=null;partnerId=null;handled.clear();muted=false;
+}
+async function remoteEnded(){
+ if(finishing)return;
+ finishing=true;
+ cleanup();await leaveMatch();
+ finishing=false;
+ startSearch();
+}
+async function nextPerson(){
+ if(finishing)return;
+ finishing=true;
+ await send({type:"end"});
+ cleanup();await leaveMatch();
+ finishing=false;startSearch();
+}
+async function endChat(){
+ if(finishing)return;
+ finishing=true;
+ await send({type:"end"});
+ cleanup();await leaveMatch();
+ finishing=false;show("home");
+}
+async function endSearch(){
+ if(finishing)return;
+ finishing=true;
+ cleanup();await leaveMatch();
+ finishing=false;show("home");
+}
+function toggleMute(){
+ muted=!muted;
+ stream?.getAudioTracks().forEach(t=>t.enabled=!muted);
+ document.getElementById("muteButton").textContent=muted?"🔇 Mikrofonu aç":"🎙️ Mikrofonu kapat";
+}
+async function logout(){
+ cleanup();await db.auth.signOut();currentUser=null;show("auth");
+}
+db.auth.onAuthStateChange((_event,session)=>{
+ currentUser=session?.user||null;
+});
+loadUser();
+</script>
+</body>
+</html>
