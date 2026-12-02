@@ -347,20 +347,48 @@ async function setupPeer(matchId, partnerId, partnerName) {
     partnerName || "Yeni arkadaş";
 
   const audio = document.getElementById("remoteAudio");
+
+  // Önceki görüşmenin sesini tamamen ayır; yeni görüşmede aynı audio
+  // elementi temiz bir kaynakla yeniden kullanılır.
+  audio.pause();
   audio.srcObject = null;
+  audio.muted = false;
+  audio.volume = 1;
+  audio.autoplay = true;
+  audio.playsInline = true;
+
+  const playRemoteAudio = async () => {
+    if (activeSession !== session || session.closed || !audio.srcObject) return;
+    audio.muted = false;
+    audio.volume = 1;
+    try {
+      await audio.play();
+    } catch (e) {
+      console.warn("Uzak ses oynatılamadı; tekrar denenecek:", e.message);
+    }
+  };
 
   pc.ontrack = async event => {
     if (activeSession !== session || session.closed) return;
 
-    audio.srcObject =
-      event.streams?.[0] || new MediaStream([event.track]);
-
-    try {
-      await audio.play();
-    } catch (e) {
-      console.warn("Ses otomatik başlatılamadı. Kullanıcı etkileşimi gerekebilir.");
+    // WebRTC bazı tarayıcılarda track'i stream'den önce bildirebilir.
+    let remoteStream = event.streams && event.streams[0];
+    if (!remoteStream) {
+      remoteStream = new MediaStream();
+      remoteStream.addTrack(event.track);
     }
+
+    audio.srcObject = remoteStream;
+    event.track.onunmute = () => {
+      if (activeSession === session && !session.closed) {
+        playRemoteAudio();
+      }
+    };
+
+    await playRemoteAudio();
   };
+
+  audio.oncanplay = playRemoteAudio;
 
   pc.onicecandidate = event => {
     if (event.candidate && activeSession === session && !session.closed) {
@@ -376,7 +404,17 @@ async function setupPeer(matchId, partnerId, partnerName) {
 
     if (pc.connectionState === "connected") {
       clearTimeout(session.failureTimer);
-      document.querySelector("#chat .status").textContent = "● BAĞLANTI KURULDU";
+      const connectionLabel = document.querySelector("#chat .status");
+      if (connectionLabel) connectionLabel.textContent = "● BAĞLANTI KURULDU";
+      // İkinci ve sonraki eşleşmelerde de ses oynatmayı yeniden başlat.
+      const remoteAudio = document.getElementById("remoteAudio");
+      if (remoteAudio && remoteAudio.srcObject) {
+        remoteAudio.muted = false;
+        remoteAudio.volume = 1;
+        remoteAudio.play().catch(error => {
+          console.warn("Ses oynatma yeniden denenemedi:", error.message);
+        });
+      }
     }
 
     if (pc.connectionState === "failed") {
@@ -574,8 +612,11 @@ async function cleanupSession() {
   session.seen.clear();
 
   const audio = document.getElementById("remoteAudio");
+  audio.oncanplay = null;
   audio.pause();
   audio.srcObject = null;
+  audio.muted = false;
+  audio.volume = 1;
 }
 
 /* Supabase eşleşmesini kapatır. */
