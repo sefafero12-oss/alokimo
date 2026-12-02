@@ -1,65 +1,4 @@
 
-async function authenticate(){
- const username=document.getElementById("username").value.trim();
- const password=document.getElementById("password").value;
- const error=document.getElementById("authError");
-
- error.textContent="";
-
- if(!username || password.length<6){
-  error.textContent="Kullanıcı adı ve en az 6 karakterli şifre gir.";
-  return;
- }
-
- if(mode==="register" && username.length<3){
-  error.textContent="Kullanıcı adı en az 3 karakter olmalı.";
-  return;
- }
-
- document.getElementById("authButton").disabled=true;
-
- // Kullanıcı adını Supabase Auth için dahili giriş adresine dönüştür.
- const internalEmail=username.toLowerCase()+"@alokimo.local";
-
- try{
-  if(mode==="register"){
-   const {data,error:e}=await db.auth.signUp({
-    email:internalEmail,
-    password,
-    options:{
-     data:{
-      username,
-      gender
-     }
-    }
-   });
-
-   if(e) throw e;
-
-   if(data.session){
-    currentUser=data.user;
-    show("home");
-   }else{
-    error.textContent="Kayıt oluşturuldu. Şimdi giriş yapabilirsin.";
-    switchMode();
-   }
-  }else{
-   const {data,error:e}=await db.auth.signInWithPassword({
-    email:internalEmail,
-    password
-   });
-
-   if(e) throw e;
-
-   currentUser=data.user;
-   show("home");
-  }
- }catch(e){
-  error.textContent=e.message;
- }finally{
-  document.getElementById("authButton").disabled=false;
- }
-}
 <!DOCTYPE html>
 <html lang="tr">
 <head>
@@ -67,6 +6,7 @@ async function authenticate(){
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AloKimo - Rastgele Sesli Sohbet</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#100c10;color:white;font-family:Arial,sans-serif}
@@ -82,6 +22,7 @@ input{width:100%;padding:16px;margin-top:12px;background:#140f12;border:1px soli
 input:focus{border-color:#ff4055}
 button{cursor:pointer}
 .main{width:100%;border:0;border-radius:14px;padding:17px;background:linear-gradient(110deg,#ff4055,#cf1237);color:white;font-size:15px;font-weight:900;margin-top:18px;box-shadow:0 8px 25px #ff304333}
+.main:disabled{opacity:.5;cursor:wait}
 .secondary{background:#342128;border:1px solid #5b3540;box-shadow:none}
 .gender{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:15px 0}
 .gender button{background:#171014;border:1px solid #51323c;color:white;padding:17px;border-radius:15px;font-size:15px}
@@ -104,267 +45,620 @@ button{cursor:pointer}
 footer{text-align:center;color:#796971;font-size:12px;margin-top:25px}
 </style>
 </head>
+
 <body>
 <div class="app">
 <div class="container">
+
 <header>
 <div class="logo">AloKimo.</div>
 <div class="status">● SESLİ SOHBET</div>
 </header>
 
+<!-- KAYIT VE GİRİŞ -->
 <section id="auth" class="card">
 <h1 id="authTitle">Aramıza katıl!</h1>
 <p>Yeni insanlarla tanış, sesli sohbet et ve arkadaşlıklar kur.</p>
 
-<div id="registerFields">
-<input id="username" placeholder="Kullanıcı adın">
+<input id="username" autocomplete="username" placeholder="Kullanıcı adın">
+
+<div id="genderFields">
 <p>Cinsiyetini seç</p>
 <div class="gender">
-<button id="male" class="active" onclick="chooseGender('male')"><span>👨</span>Erkek</button>
-<button id="female" onclick="chooseGender('female')"><span>👩</span>Kadın</button>
+<button id="male" class="active" type="button" onclick="chooseGender('male')">
+<span>👨</span>Erkek
+</button>
+<button id="female" type="button" onclick="chooseGender('female')">
+<span>👩</span>Kadın
+</button>
 </div>
 </div>
 
-<input id="email" type="email" placeholder="E-posta adresin">
-<input id="password" type="password" placeholder="Şifren (en az 6 karakter)">
+<input id="password" type="password" autocomplete="current-password" placeholder="Şifren (en az 6 karakter)">
+
 <div id="authError" class="error"></div>
+
 <button class="main" id="authButton" onclick="authenticate()">HESAP OLUŞTUR</button>
+
 <div class="center">
-<button class="switch" id="switchButton" onclick="switchMode()">Zaten hesabın var mı? Giriş yap</button>
+<button class="switch" id="switchButton" onclick="switchMode()">
+Zaten hesabın var mı? Giriş yap
+</button>
 </div>
 </section>
 
+<!-- ANA SAYFA -->
 <section id="home" class="card center hidden">
 <div class="avatar">🎧</div>
-<h1>Hoş geldin!</h1>
+<h1 id="welcomeName">Hoş geldin!</h1>
 <p>Yeni biriyle tanışmaya hazır mısın?</p>
 <button class="main" onclick="startSearch()">✦ SOHBETE BAŞLA</button>
 <button class="switch" onclick="logout()">Hesaptan çıkış yap</button>
+<div id="homeError" class="error"></div>
 </section>
 
+<!-- EŞLEŞME ARAMA -->
 <section id="search" class="card center hidden">
 <div class="avatar">🎙️</div>
 <h1>Birini buluyoruz</h1>
 <p>Rastgele bir kullanıcı aranıyor...</p>
-<div class="wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<div class="wave">
+<i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+</div>
 <p id="searchMessage">Bağlantı bekleniyor...</p>
 <button class="main secondary" onclick="endSearch()">ARAMAYI İPTAL ET</button>
 </section>
 
+<!-- SESLİ SOHBET -->
 <section id="chat" class="card center hidden">
 <div class="status">● BAĞLANTI KURULDU</div>
 <div class="avatar">👤</div>
 <h1 id="partnerName">Yeni arkadaş</h1>
 <p>Şu anda biriyle sesli sohbet ediyorsun.</p>
-<div class="wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+
+<div class="wave">
+<i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i>
+</div>
+
 <div class="actions">
-<button class="main secondary" onclick="toggleMute()" id="muteButton">🎙️ Mikrofonu kapat</button>
+<button class="main secondary" onclick="toggleMute()" id="muteButton">
+🎙️ Mikrofonu kapat
+</button>
 <button class="main" onclick="nextPerson()">⏭ Sonraki kişi</button>
 </div>
+
 <button class="main secondary" onclick="endChat()">Sohbeti bitir</button>
 </section>
+
 <footer>AloKimo · Yeni insanlarla tanış</footer>
 <audio id="remoteAudio" autoplay></audio>
+
 </div>
 </div>
 
 <script>
-const SUPABASE_URL="https://iwetqhjjghsojkrmilxo.supabase.co";
-const SUPABASE_KEY="sb_publishable_tosVRv9FdU0dIjA_vo2icPDC";
-const db=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+const SUPABASE_URL = "https://iwetqhjjghsojkrmilxo.supabase.co";
+const SUPABASE_KEY = "sb_publishable_tosVRbDQMqIXV9FdU0dIjA_vo2icPDC";
 
-let gender="male",mode="register",currentUser=null;
-let stream=null,pc=null,matchId=null,partnerId=null;
-let channel=null,searching=false,muted=false;
-let searchTimer=null,pollTimer=null,handled=new Set(),finishing=false;
+const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
 
-function show(id){
- ["auth","home","search","chat"].forEach(x=>document.getElementById(x).classList.add("hidden"));
- document.getElementById(id).classList.remove("hidden");
+let gender = "male";
+let mode = "register";
+let currentUser = null;
+
+let stream = null;
+let pc = null;
+let matchId = null;
+let partnerId = null;
+let channel = null;
+
+let searching = false;
+let muted = false;
+let finishing = false;
+
+let searchTimer = null;
+let pollTimer = null;
+let handled = new Set();
+let signalStart = null;
+let searchRun = 0;
+
+function show(id) {
+  ["auth","home","search","chat"].forEach(x => {
+    document.getElementById(x).classList.add("hidden");
+  });
+  document.getElementById(id).classList.remove("hidden");
 }
-function chooseGender(value){
- gender=value;
- document.getElementById("male").classList.toggle("active",value==="male");
- document.getElementById("female").classList.toggle("active",value==="female");
+
+function chooseGender(value) {
+  gender = value;
+  document.getElementById("male").classList.toggle("active", value === "male");
+  document.getElementById("female").classList.toggle("active", value === "female");
 }
-function switchMode(){
- mode=mode==="register"?"login":"register";
- document.getElementById("registerFields").classList.toggle("hidden",mode==="login");
- document.getElementById("authTitle").textContent=mode==="register"?"Aramıza katıl!":"Tekrar hoş geldin.";
- document.getElementById("authButton").textContent=mode==="register"?"HESAP OLUŞTUR":"GİRİŞ YAP";
- document.getElementById("switchButton").textContent=mode==="register"?"Zaten hesabın var mı? Giriş yap":"Hesabın yok mu? Kayıt ol";
- document.getElementById("authError").textContent="";
+
+function switchMode() {
+  mode = mode === "register" ? "login" : "register";
+
+  document.getElementById("genderFields").classList.toggle("hidden", mode === "login");
+
+  document.getElementById("authTitle").textContent =
+    mode === "register" ? "Aramıza katıl!" : "Tekrar hoş geldin.";
+
+  document.getElementById("authButton").textContent =
+    mode === "register" ? "HESAP OLUŞTUR" : "GİRİŞ YAP";
+
+  document.getElementById("switchButton").textContent =
+    mode === "register" ? "Zaten hesabın var mı? Giriş yap" : "Hesabın yok mu? Kayıt ol";
+
+  document.getElementById("authError").textContent = "";
 }
-async function authenticate(){
- const email=document.getElementById("email").value.trim();
- const password=document.getElementById("password").value;
- const username=document.getElementById("username").value.trim();
- const error=document.getElementById("authError");
- error.textContent="";
- if(!email||password.length<6){error.textContent="E-posta ve en az 6 karakterli şifre gir.";return}
- if(mode==="register"&&!username){error.textContent="Kullanıcı adı gir.";return}
- document.getElementById("authButton").disabled=true;
- try{
-  if(mode==="register"){
-   const {data,error:e}=await db.auth.signUp({
-    email,password,options:{data:{username,gender}}
-   });
-   if(e)throw e;
-   if(data.session){currentUser=data.user;show("home")}
-   else{error.textContent="Hesabın oluşturuldu. E-posta onayı gerekiyorsa onayla, sonra giriş yap.";switchMode()}
-  }else{
-   const {data,error:e}=await db.auth.signInWithPassword({email,password});
-   if(e)throw e;
-   currentUser=data.user;show("home");
+
+/*
+  Kullanıcı e-posta adresi görmez.
+  Supabase Auth'un e-posta/şifre girişini dahili olarak kullanır.
+*/
+function makeLoginEmail(username) {
+  const normalized = username.trim().toLowerCase();
+  return normalized + "@alokimo.local";
+}
+
+async function authenticate() {
+  const username = document.getElementById("username").value.trim();
+  const password = document.getElementById("password").value;
+  const error = document.getElementById("authError");
+
+  error.textContent = "";
+
+  if (username.length < 3) {
+    error.textContent = "Kullanıcı adı en az 3 karakter olmalı.";
+    return;
   }
- }catch(e){error.textContent=e.message}
- finally{document.getElementById("authButton").disabled=false}
-}
-async function loadUser(){
- const {data}=await db.auth.getSession();
- currentUser=data.session?.user||null;
- show(currentUser?"home":"auth");
-}
-async function send(payload){
- if(!currentUser||!matchId||!partnerId)return;
- const {error}=await db.from("direct_voice_signals").insert({
-  match_id:matchId,sender_id:currentUser.id,receiver_id:partnerId,payload
- });
- if(error)console.error(error);
-}
-async function handleSignal(row){
- if(!row?.id||handled.has(row.id))return;
- handled.add(row.id);
- if(!pc||row.match_id!==matchId)return;
- const p=row.payload;
- try{
-  if(p.type==="offer"){
-   await pc.setRemoteDescription(p.offer);
-   const answer=await pc.createAnswer();
-   await pc.setLocalDescription(answer);
-   await send({type:"answer",answer});
-  }else if(p.type==="answer"){
-   if(!pc.currentRemoteDescription)await pc.setRemoteDescription(p.answer);
-  }else if(p.type==="candidate"&&p.candidate){
-   await pc.addIceCandidate(p.candidate);
-  }else if(p.type==="end"){
-   await remoteEnded();
+
+  if (!/^[a-zA-Z0-9_.-]+$/.test(username)) {
+    error.textContent = "Kullanıcı adında sadece harf, rakam, nokta, tire ve alt çizgi kullan.";
+    return;
   }
- }catch(e){console.error("Sinyal hatası",e)}
-}
-async function setupPeer(){
- const id=currentUser.id;
- pc=new RTCPeerConnection({iceServers:[
-  {urls:"stun:stun.l.google.com:19302"},
-  {urls:"stun:stun1.l.google.com:19302"}
- ]});
- stream.getTracks().forEach(t=>pc.addTrack(t,stream));
- pc.ontrack=e=>{
-  const audio=document.getElementById("remoteAudio");
-  audio.srcObject=e.streams[0];audio.play().catch(()=>{});
- };
- pc.onicecandidate=e=>{if(e.candidate)send({type:"candidate",candidate:e.candidate})};
- pc.onconnectionstatechange=()=>{
-  if(["failed","closed"].includes(pc.connectionState)&&matchId)remoteEnded();
- };
- channel=db.channel("voice-"+matchId+"-"+id)
- .on("postgres_changes",{event:"INSERT",schema:"public",table:"direct_voice_signals",filter:"receiver_id=eq."+id},e=>{
-  if(e.new.match_id===matchId)handleSignal(e.new);
- }).subscribe();
 
- pollTimer=setInterval(async()=>{
-  if(!matchId)return;
-  const {data}=await db.from("direct_voice_signals").select("*")
-   .eq("match_id",matchId).eq("receiver_id",id)
-   .order("created_at",{ascending:true}).limit(100);
-  data?.forEach(handleSignal);
- },2000);
+  if (password.length < 6) {
+    error.textContent = "Şifre en az 6 karakter olmalı.";
+    return;
+  }
 
- if(id<partnerId){
-  const offer=await pc.createOffer();
-  await pc.setLocalDescription(offer);
-  await send({type:"offer",offer});
- }
+  const button = document.getElementById("authButton");
+  button.disabled = true;
+
+  const internalEmail = makeLoginEmail(username);
+
+  try {
+    if (mode === "register") {
+      const {data,error:e} = await db.auth.signUp({
+        email: internalEmail,
+        password,
+        options: {
+          data: {
+            username: username,
+            gender: gender
+          }
+        }
+      });
+
+      if (e) throw e;
+
+      if (data.session && data.user) {
+        currentUser = data.user;
+        await ensureProfile(username);
+        openHome();
+      } else {
+        error.textContent = "Hesap oluşturuldu. Şimdi kullanıcı adınla giriş yap.";
+        switchMode();
+      }
+
+    } else {
+      const {data,error:e} = await db.auth.signInWithPassword({
+        email: internalEmail,
+        password
+      });
+
+      if (e) throw e;
+
+      currentUser = data.user;
+
+      const {data:profile} = await db
+        .from("profiles")
+        .select("username")
+        .eq("id", currentUser.id)
+        .maybeSingle();
+
+      if (!profile) {
+        const savedName = currentUser.user_metadata?.username || username;
+        await ensureProfile(savedName);
+      }
+
+      openHome();
+    }
+
+  } catch(e) {
+    error.textContent = e.message || "Bir hata oluştu.";
+  } finally {
+    button.disabled = false;
+  }
 }
-async function findMatch(){
- if(!searching)return;
- try{
-  const {data,error}=await db.rpc("find_voice_match");
-  if(error)throw error;
-  const result=Array.isArray(data)?data[0]:data;
-  if(result?.matched&&result.match_id&&result.partner_id){
-   matchId=result.match_id;partnerId=result.partner_id;
-   const {data:profile}=await db.from("profiles").select("username").eq("id",partnerId).maybeSingle();
-   document.getElementById("partnerName").textContent=profile?.username||"Yeni arkadaş";
-   await setupPeer();
-   searching=false;show("chat");
-  }else searchTimer=setTimeout(findMatch,2500);
- }catch(e){
-  document.getElementById("searchMessage").textContent=e.message;
-  searching=false;show("home");
- }
+
+async function ensureProfile(username) {
+  if (!currentUser) return;
+
+  const {error} = await db.from("profiles").upsert({
+    id: currentUser.id,
+    username: username,
+    gender: currentUser.user_metadata?.gender || gender
+  }, {onConflict:"id"});
+
+  if (error) throw error;
 }
-async function startSearch(){
- if(!currentUser||searching)return;
- show("search");searching=true;finishing=false;
- try{
-  if(!stream)stream=await navigator.mediaDevices.getUserMedia({audio:true,video:false});
-  await findMatch();
- }catch(e){
-  searching=false;show("home");
-  alert("Mikrofon izni gerekli: "+e.message);
- }
+
+function openHome() {
+  document.getElementById("welcomeName").textContent =
+    "Hoş geldin, " + (currentUser?.user_metadata?.username || "arkadaşım");
+
+  show("home");
 }
-async function leaveMatch(){
- try{await db.rpc("leave_voice_match")}catch(e){console.error(e)}
+
+async function loadUser() {
+  const {data,error} = await db.auth.getSession();
+
+  if (error) {
+    show("auth");
+    return;
+  }
+
+  currentUser = data.session?.user || null;
+
+  if (currentUser) {
+    const {data:profile} = await db.from("profiles")
+      .select("username")
+      .eq("id", currentUser.id)
+      .maybeSingle();
+
+    if (!profile) {
+      await ensureProfile(currentUser.user_metadata?.username || "Kullanıcı");
+    }
+
+    openHome();
+  } else {
+    show("auth");
+  }
 }
-function cleanup(){
- searching=false;
- clearTimeout(searchTimer);clearInterval(pollTimer);
- if(channel){db.removeChannel(channel);channel=null}
- if(pc){pc.onconnectionstatechange=null;pc.close();pc=null}
- if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
- document.getElementById("remoteAudio").srcObject=null;
- matchId=null;partnerId=null;handled.clear();muted=false;
+
+async function sendSignal(payload) {
+  if (!currentUser || !matchId || !partnerId) return;
+
+  const {error} = await db.from("direct_voice_signals").insert({
+    match_id: matchId,
+    sender_id: currentUser.id,
+    receiver_id: partnerId,
+    payload: payload
+  });
+
+  if (error) console.error("Sinyal gönderilemedi:", error.message);
 }
-async function remoteEnded(){
- if(finishing)return;
- finishing=true;
- cleanup();await leaveMatch();
- finishing=false;
- startSearch();
+
+async function handleSignal(row) {
+  if (!row?.id || handled.has(row.id)) return;
+  handled.add(row.id);
+
+  if (!pc || row.match_id !== matchId) return;
+
+  const payload = row.payload;
+
+  try {
+    if (payload.type === "offer") {
+      await pc.setRemoteDescription(payload.offer);
+
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+
+      await sendSignal({type:"answer",answer:answer});
+    }
+
+    else if (payload.type === "answer") {
+      if (!pc.currentRemoteDescription) {
+        await pc.setRemoteDescription(payload.answer);
+      }
+    }
+
+    else if (payload.type === "candidate" && payload.candidate) {
+      await pc.addIceCandidate(payload.candidate);
+    }
+
+    else if (payload.type === "end") {
+      await remoteEnded();
+    }
+
+  } catch(e) {
+    console.error("Sinyal işlenemedi:",e);
+  }
 }
-async function nextPerson(){
- if(finishing)return;
- finishing=true;
- await send({type:"end"});
- cleanup();await leaveMatch();
- finishing=false;startSearch();
+
+async function setupPeer() {
+  const id = currentUser.id;
+  const thisMatch = matchId;
+
+  pc = new RTCPeerConnection({
+    iceServers: [
+      {urls:"stun:stun.l.google.com:19302"},
+      {urls:"stun:stun1.l.google.com:19302"}
+    ]
+  });
+
+  const connection = pc;
+
+  stream.getTracks().forEach(track => {
+    connection.addTrack(track,stream);
+  });
+
+  connection.ontrack = event => {
+    const audio = document.getElementById("remoteAudio");
+    audio.srcObject = event.streams[0];
+    audio.play().catch(() => {});
+  };
+
+  connection.onicecandidate = event => {
+    if (event.candidate && matchId === thisMatch) {
+      sendSignal({
+        type:"candidate",
+        candidate:event.candidate
+      });
+    }
+  };
+
+  connection.onconnectionstatechange = () => {
+    if (
+      connection === pc &&
+      matchId === thisMatch &&
+      ["failed","closed"].includes(connection.connectionState)
+    ) {
+      remoteEnded();
+    }
+  };
+
+  handled.clear();
+  signalStart = new Date().toISOString();
+
+  channel = db.channel("voice-" + thisMatch + "-" + id)
+    .on("postgres_changes", {
+      event:"INSERT",
+      schema:"public",
+      table:"direct_voice_signals",
+      filter:"receiver_id=eq." + id
+    }, event => {
+      if (event.new.match_id === thisMatch) {
+        handleSignal(event.new);
+      }
+    })
+    .subscribe();
+
+  pollTimer = setInterval(async () => {
+    if (matchId !== thisMatch) return;
+
+    const {data,error} = await db
+      .from("direct_voice_signals")
+      .select("*")
+      .eq("match_id",thisMatch)
+      .eq("receiver_id",id)
+      .gt("created_at",signalStart)
+      .order("created_at",{ascending:true})
+      .limit(100);
+
+    if (!error) data?.forEach(handleSignal);
+  },2000);
+
+  // Eşleşmede teklif oluşturacak tarafı belirle.
+  if (id < partnerId) {
+    const offer = await connection.createOffer();
+    await connection.setLocalDescription(offer);
+    await sendSignal({type:"offer",offer:offer});
+  }
 }
-async function endChat(){
- if(finishing)return;
- finishing=true;
- await send({type:"end"});
- cleanup();await leaveMatch();
- finishing=false;show("home");
+
+async function findMatch(runId) {
+  if (!searching || runId !== searchRun) return;
+
+  document.getElementById("searchMessage").textContent =
+    "Rastgele bir kullanıcı aranıyor...";
+
+  try {
+    const {data,error} = await db.rpc("find_voice_match");
+
+    if (error) throw error;
+    if (!searching || runId !== searchRun) return;
+
+    const result = Array.isArray(data) ? data[0] : data;
+
+    if (result?.matched && result.match_id && result.partner_id) {
+      matchId = result.match_id;
+      partnerId = result.partner_id;
+
+      const {data:profile} = await db
+        .from("profiles")
+        .select("username")
+        .eq("id",partnerId)
+        .maybeSingle();
+
+      if (!searching || runId !== searchRun) return;
+
+      document.getElementById("partnerName").textContent =
+        profile?.username || "Yeni arkadaş";
+
+      await setupPeer();
+
+      if (!searching || runId !== searchRun) return;
+
+      searching = false;
+      show("chat");
+      return;
+    }
+
+    searchTimer = setTimeout(() => findMatch(runId),2500);
+
+  } catch(e) {
+    if (runId !== searchRun) return;
+
+    searching = false;
+    document.getElementById("homeError").textContent =
+      "Eşleşme hatası: " + e.message;
+
+    show("home");
+  }
 }
-async function endSearch(){
- if(finishing)return;
- finishing=true;
- cleanup();await leaveMatch();
- finishing=false;show("home");
+
+async function startSearch() {
+  if (!currentUser || searching || finishing) return;
+
+  show("search");
+  searching = true;
+  finishing = false;
+
+  const runId = ++searchRun;
+
+  try {
+    if (!stream) {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio:true,
+        video:false
+      });
+    }
+
+    if (!searching || runId !== searchRun) return;
+
+    await findMatch(runId);
+
+  } catch(e) {
+    searching = false;
+    show("home");
+
+    document.getElementById("homeError").textContent =
+      "Mikrofon açılamadı. Mikrofon iznini kontrol et: " + e.message;
+  }
 }
-function toggleMute(){
- muted=!muted;
- stream?.getAudioTracks().forEach(t=>t.enabled=!muted);
- document.getElementById("muteButton").textContent=muted?"🔇 Mikrofonu aç":"🎙️ Mikrofonu kapat";
+
+async function leaveMatch() {
+  try {
+    const {error} = await db.rpc("leave_voice_match");
+    if (error) console.error("Eşleşmeden çıkış hatası:",error.message);
+  } catch(e) {
+    console.error(e);
+  }
 }
-async function logout(){
- cleanup();await db.auth.signOut();currentUser=null;show("auth");
+
+function cleanup() {
+  searching = false;
+  searchRun++;
+
+  clearTimeout(searchTimer);
+  clearInterval(pollTimer);
+
+  if (channel) {
+    db.removeChannel(channel);
+    channel = null;
+  }
+
+  if (pc) {
+    pc.onconnectionstatechange = null;
+    pc.close();
+    pc = null;
+  }
+
+  if (stream) {
+    stream.getTracks().forEach(track => track.stop());
+    stream = null;
+  }
+
+  document.getElementById("remoteAudio").srcObject = null;
+
+  matchId = null;
+  partnerId = null;
+  handled.clear();
+  muted = false;
+
+  document.getElementById("muteButton").textContent =
+    "🎙️ Mikrofonu kapat";
 }
-db.auth.onAuthStateChange((_event,session)=>{
- currentUser=session?.user||null;
+
+async function remoteEnded() {
+  if (finishing) return;
+
+  finishing = true;
+  cleanup();
+
+  await leaveMatch();
+
+  finishing = false;
+  startSearch();
+}
+
+async function nextPerson() {
+  if (finishing) return;
+
+  finishing = true;
+
+  await sendSignal({type:"end"});
+  cleanup();
+
+  await leaveMatch();
+
+  finishing = false;
+  startSearch();
+}
+
+async function endChat() {
+  if (finishing) return;
+
+  finishing = true;
+
+  await sendSignal({type:"end"});
+  cleanup();
+
+  await leaveMatch();
+
+  finishing = false;
+  show("home");
+}
+
+async function endSearch() {
+  if (finishing) return;
+
+  finishing = true;
+  cleanup();
+
+  await leaveMatch();
+
+  finishing = false;
+  show("home");
+}
+
+function toggleMute() {
+  muted = !muted;
+
+  if (stream) {
+    stream.getAudioTracks().forEach(track => {
+      track.enabled = !muted;
+    });
+  }
+
+  document.getElementById("muteButton").textContent =
+    muted ? "🔇 Mikrofonu aç" : "🎙️ Mikrofonu kapat";
+}
+
+async function logout() {
+  cleanup();
+  await db.auth.signOut();
+  currentUser = null;
+  show("auth");
+}
+
+db.auth.onAuthStateChange((_event,session) => {
+  currentUser = session?.user || null;
 });
+
 loadUser();
 </script>
 </body>
