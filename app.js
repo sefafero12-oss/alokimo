@@ -216,11 +216,15 @@ async function sendSignal(session, payload) {
 /* Gelen sinyaller sırayla işlenir. */
 function enqueueSignal(session, row) {
   if (!session || session.closed || activeSession !== session) return;
-  if (!row?.id || session.seen.has(row.id)) return;
+  if (!row?.id || session.seen.has(row.id) || session.queuedSignals.has(row.id)) return;
+
+  // Aynı kayıt hem Realtime hem 700ms yedek sorgudan gelirse iki kez işlenmesin.
+  session.queuedSignals.add(row.id);
 
   session.queue = session.queue
     .then(() => processSignal(session, row))
-    .catch(error => console.error("Sinyal kuyruğu hatası:", error));
+    .catch(error => console.error("Sinyal kuyruğu hatası:", error))
+    .finally(() => session.queuedSignals.delete(row.id));
 }
 
 async function processSignal(session, row) {
@@ -313,7 +317,8 @@ async function flushCandidates(session) {
 
 /* Realtime kaçırırsa veritabanından sinyalleri tekrar alır. */
 async function fetchSignals(session) {
-  if (session.closed || activeSession !== session) return;
+  if (session.closed || activeSession !== session || session.fetchingSignals) return;
+  session.fetchingSignals = true;
 
   const { data, error } = await db.from("direct_voice_signals")
     .select("*")
@@ -325,10 +330,12 @@ async function fetchSignals(session) {
 
   if (error) {
     console.error("Sinyaller okunamadı:", error.message);
+    session.fetchingSignals = false;
     return;
   }
 
   (data || []).forEach(row => enqueueSignal(session, row));
+  session.fetchingSignals = false;
 }
 
 /* Her eşleşme için sıfırdan ayrı WebRTC oturumu açılır. */
@@ -341,7 +348,9 @@ async function setupPeer(matchId, partnerId, partnerName) {
     pollTimer: null,
     failureTimer: null,
     seen: new Set(),
+    queuedSignals: new Set(),
     pendingCandidates: [],
+    fetchingSignals: false,
     queue: Promise.resolve(),
     closed: false,
     startedAt: new Date(Date.now() - 2000).toISOString()
@@ -539,7 +548,7 @@ async function setupPeer(matchId, partnerId, partnerName) {
 
   session.pollTimer = setInterval(() => {
     fetchSignals(session);
-  }, 700);
+  }, 1200);
 
   /* İlk sinyal kontrolünü arka planda başlat; offer oluşturmayı bekletme. */
   fetchSignals(session);
@@ -604,7 +613,7 @@ async function findMatch(runId) {
       return;
     }
 
-    searchTimer = setTimeout(() => findMatch(runId), 1800);
+    searchTimer = setTimeout(() => findMatch(runId), 1000);
 
   } catch (e) {
     if (runId !== searchRun) return;
