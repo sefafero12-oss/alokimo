@@ -164,18 +164,37 @@ async function loadUser() {
 
 /* Mikrofon sohbetler arasında açık kalır. */
 async function getMicrophone() {
-  if (stream && stream.getAudioTracks().some(t => t.readyState === "live")) {
+  const existingTrack = stream?.getAudioTracks().find(
+    track => track.readyState === "live" && !track.muted
+  );
+
+  if (existingTrack) {
+    existingTrack.enabled = !muted;
     return;
   }
 
+  // Telefonda önceki görüşmeden kalan sessiz/bitmiş mikrofon izini yenile.
+  const oldStream = stream;
   stream = await navigator.mediaDevices.getUserMedia({
     audio: {
       echoCancellation: true,
       noiseSuppression: true,
-      autoGainControl: true
+      autoGainControl: true,
+      channelCount: 1
     },
     video: false
   });
+
+  stream.getAudioTracks().forEach(track => {
+    track.enabled = !muted;
+    track.onmute = () => console.warn("Mikrofon kaynağı sustu:", track.readyState);
+    track.onunmute = () => console.log("Mikrofon kaynağı yeniden açıldı");
+    track.onended = () => console.error("Mikrofon izi sona erdi");
+  });
+
+  if (oldStream && oldStream !== stream) {
+    oldStream.getTracks().forEach(track => track.stop());
+  }
 }
 
 /* Her sohbetin sinyali kendi oturumuna gönderilir. */
@@ -339,9 +358,42 @@ async function setupPeer(matchId, partnerId, partnerName) {
 
   session.pc = pc;
 
-  stream.getAudioTracks().forEach(track => {
-    pc.addTrack(track, stream);
+  // Her yeni görüşmede canlı mikrofon izini yeniden doğrula ve göndericiye ekle.
+  const microphoneTracks = stream?.getAudioTracks() || [];
+  const microphoneTrack = microphoneTracks.find(
+    track => track.readyState === "live" && !track.muted
+  );
+
+  if (!microphoneTrack) {
+    console.error("Gönderilecek canlı mikrofon izi bulunamadı", microphoneTracks);
+    throw new Error("Mikrofon hazır değil. Aramayı yeniden başlatıp mikrofon iznini kontrol et.");
+  }
+
+  microphoneTrack.enabled = !muted;
+  const microphoneSender = pc.addTrack(microphoneTrack, stream);
+
+  console.log("Mikrofon gönderici hazır:", {
+    trackState: microphoneTrack.readyState,
+    enabled: microphoneTrack.enabled,
+    muted: microphoneTrack.muted
   });
+
+  microphoneTrack.onmute = () => console.warn("Mikrofon track sustu");
+  microphoneTrack.onunmute = () => console.log("Mikrofon track ses göndermeye devam ediyor");
+  microphoneTrack.onended = () => console.error("Mikrofon track sona erdi");
+
+  // Gönderici durumunu bağlantı boyunca izle.
+  pc.oniceconnectionstatechange = () => {
+    console.log("ICE bağlantı durumu:", pc.iceConnectionState);
+  };
+
+  pc.onicegatheringstatechange = () => {
+    console.log("ICE aday toplama:", pc.iceGatheringState);
+  };
+
+  pc.onconnectionstatechange = () => {
+    console.log("WebRTC bağlantı durumu:", pc.connectionState);
+  };
 
   document.getElementById("partnerName").textContent =
     partnerName || "Yeni arkadaş";
@@ -466,8 +518,8 @@ async function setupPeer(matchId, partnerId, partnerName) {
     fetchSignals(session);
   }, 700);
 
-  /* İlk sinyalleri aboneliği beklemeden kontrol et. */
-  await fetchSignals(session);
+  /* İlk sinyal kontrolünü arka planda başlat; offer oluşturmayı bekletme. */
+  fetchSignals(session);
 
   if (session.closed || activeSession !== session) return;
 
@@ -693,6 +745,14 @@ function toggleMute() {
     stream.getAudioTracks().forEach(track => {
       track.enabled = !muted;
     });
+  }
+
+  if (activeSession?.pc) {
+    const sender = activeSession.pc.getSenders().find(
+      item => item.track?.kind === "audio"
+    );
+    if (sender?.track) sender.track.enabled = !muted;
+    console.log("Mikrofon gönderim durumu:", muted ? "kapalı" : "açık");
   }
 
   document.getElementById("muteButton").textContent =
