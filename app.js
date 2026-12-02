@@ -444,32 +444,29 @@ async function setupPeer(matchId, partnerId, partnerName) {
       }
     });
 
-  await new Promise(resolve => {
-    let finished = false;
-
-    const timeout = setTimeout(() => {
-      if (!finished) {
-        finished = true;
-        resolve();
-      }
-    }, 6000);
-
-    session.channel.subscribe(status => {
-      if (status === "SUBSCRIBED" && !finished) {
-        finished = true;
-        clearTimeout(timeout);
-        resolve();
-      }
-
-      if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-        console.warn("Realtime durumu:", status);
-      }
-    });
+  /*
+   * Realtime aboneliğini bekleyip 6 saniyeye kadar gecikme yaratma.
+   * Abonelik arka planda açılır; bu sırada ilk WebRTC sinyalleri gönderilir.
+   * Realtime kaçırırsa kısa aralıklı veritabanı kontrolü yedek görevi görür.
+   */
+  session.channel.subscribe(status => {
+    if (status === "SUBSCRIBED") {
+      console.log("Ses sinyali kanalı hazır:", matchId);
+      fetchSignals(session);
+    } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+      console.warn("Realtime durumu:", status, "- yedek sinyal kontrolü çalışıyor.");
+    }
   });
 
   if (session.closed || activeSession !== session) return;
 
-  /* Realtime açıldıktan sonra bekleyen sinyaller de okunur. */
+  show("chat");
+
+  session.pollTimer = setInterval(() => {
+    fetchSignals(session);
+  }, 700);
+
+  /* İlk sinyalleri aboneliği beklemeden kontrol et. */
   await fetchSignals(session);
 
   if (session.closed || activeSession !== session) return;
@@ -492,12 +489,6 @@ async function setupPeer(matchId, partnerId, partnerName) {
       offer: pc.localDescription
     });
   }
-
-  session.pollTimer = setInterval(() => {
-    fetchSignals(session);
-  }, 1200);
-
-  show("chat");
 }
 
 /* Yeni kullanıcı arama. */
