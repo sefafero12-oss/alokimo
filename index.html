@@ -1,1 +1,729 @@
 
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Alo Kim O? | Sesli Sohbet</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{--red:#f12636;--bg:#090909;--panel:#151515;--muted:#999}
+body{background:var(--bg);color:#fff;font-family:Arial,sans-serif;min-height:100vh}
+button,input{font:inherit}
+button{border:0;cursor:pointer}
+header{height:75px;padding:0 7%;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #252525}
+.logo{font-size:27px;font-weight:900;color:var(--red);letter-spacing:-1px}
+.logo span{color:white}
+.header-user{font-size:13px;color:#aaa}
+main{max-width:850px;margin:45px auto;padding:0 20px}
+.screen{display:none}
+.screen.active{display:block}
+.panel{background:var(--panel);border:1px solid #292929;border-radius:17px;padding:28px}
+h1{font-size:35px;margin-bottom:12px}
+h1 em{font-style:normal;color:var(--red)}
+.subtitle{color:#999;line-height:1.6;margin-bottom:25px}
+.btn{padding:14px 20px;border-radius:9px;background:var(--red);color:white;font-weight:700;transition:.2s}
+.btn:hover{filter:brightness(1.15)}
+.btn.secondary{background:#292929;color:white}
+.btn.full{width:100%}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+input{width:100%;padding:15px;margin:8px 0 17px;border:1px solid #333;border-radius:9px;background:#0d0d0d;color:white;outline:none}
+input:focus{border-color:var(--red)}
+label{font-size:13px;color:#bbb}
+.auth-wrap{max-width:430px;margin:55px auto}
+.auth-tabs{display:flex;gap:10px;margin:24px 0}
+.auth-tabs button{flex:1;padding:13px;border-radius:9px;background:#292929;color:#aaa}
+.auth-tabs button.active{background:var(--red);color:white}
+.error{color:#ff6874;font-size:13px;margin-top:12px}
+.success{color:#62d69a;font-size:13px;margin-top:12px}
+.center{text-align:center}
+.home-wrap{max-width:600px;margin:50px auto}
+.start-card{text-align:center;padding:38px 25px}
+.start-card h1{font-size:36px}
+.start-card p{color:#999;line-height:1.6;margin:15px 0 25px}
+.searching{display:none;flex-direction:column;align-items:center;padding:35px 10px}
+.searching.active{display:flex}
+.spinner{
+ width:112px;height:112px;border:5px solid #292929;
+ border-top-color:var(--red);border-right-color:var(--red);
+ border-radius:50%;animation:spin 1s linear infinite;
+ margin-bottom:25px;
+}
+@keyframes spin{to{transform:rotate(360deg)}}
+.search-title{font-size:23px;font-weight:800;margin-bottom:10px}
+.search-subtitle{color:#999;font-size:14px;text-align:center;line-height:1.6}
+.search-dots:after{content:"";animation:dots 1.4s infinite}
+@keyframes dots{0%{content:""}33%{content:"."}66%{content:".."}100%{content:"..."}}
+.call-screen{text-align:center}
+.call-avatar{
+ width:135px;height:135px;border-radius:50%;
+ border:3px solid var(--red);background:#241014;
+ display:flex;align-items:center;justify-content:center;
+ font-size:48px;margin:35px auto 20px;
+ box-shadow:0 0 35px #f1263620;
+}
+.call-name{font-size:24px;font-weight:800}
+.call-status{color:#999;font-size:14px;margin:10px 0 30px}
+.call-controls{display:flex;justify-content:center;gap:12px;flex-wrap:wrap;margin-top:30px}
+.mic-btn{background:#292929}
+.mic-btn.muted{background:#555}
+.end-btn{background:#b91f2c}
+.next-btn{background:var(--red)}
+.info{color:#777;font-size:12px;line-height:1.6;margin-top:25px}
+.hidden{display:none!important}
+footer{text-align:center;padding:35px;color:#555;font-size:12px}
+@media(max-width:600px){
+ main{margin:25px auto}
+ .panel{padding:22px}
+ h1{font-size:29px}
+ .start-card{padding:30px 18px}
+ .call-controls{flex-direction:column}
+ .call-controls button{width:100%}
+}
+</style>
+</head>
+
+<body>
+<header>
+ <div class="logo">ALO <span>KİM O?</span></div>
+ <div class="header-user" id="headerUser">Sesli sohbet dünyasına hoş geldin</div>
+</header>
+
+<main>
+
+<!-- GİRİŞ VE KAYIT -->
+<section id="authScreen" class="screen active">
+ <div class="auth-wrap panel">
+  <h1>ALO <em>KİM O?</em></h1>
+  <p class="subtitle">Sesini duyur, yeni insanlarla tanış.</p>
+
+  <div class="auth-tabs">
+   <button id="loginTab" class="active" onclick="showAuth('login')">Giriş yap</button>
+   <button id="registerTab" onclick="showAuth('register')">Kayıt ol</button>
+  </div>
+
+  <form id="authForm">
+   <label>Kullanıcı adı</label>
+   <input id="username" type="text" placeholder="Kullanıcı adın"
+    minlength="3" maxlength="20" autocomplete="username" required>
+
+   <label>Şifre</label>
+   <input id="password" type="password" placeholder="Şifren"
+    minlength="6" autocomplete="current-password" required>
+
+   <button class="btn full" id="authButton" type="submit">Giriş yap</button>
+  </form>
+  <div id="authMessage"></div>
+  <p class="info">Kullanıcı adın 3-20 karakter olmalı. Harf, rakam ve alt çizgi kullanabilirsin.</p>
+ </div>
+</section>
+
+<!-- ANA SAYFA -->
+<section id="homeScreen" class="screen">
+ <div class="home-wrap panel start-card">
+  <h1>Merhaba, <em id="welcomeName">Kullanıcı</em></h1>
+  <p>Rastgele biriyle tanışmaya hazır mısın?<br>Bir butona bas ve sohbete başla.</p>
+
+  <button class="btn full" id="startButton" onclick="startSearching()">
+   <span>🎙️ Sohbeti başlat</span>
+  </button>
+
+  <div id="homeMessage"></div>
+  <button class="btn secondary" style="margin-top:25px" onclick="logout()">Çıkış yap</button>
+ </div>
+</section>
+
+<!-- EŞLEŞME ARANIYOR -->
+<section id="searchScreen" class="screen">
+ <div class="home-wrap panel center">
+  <div class="searching active">
+   <div class="spinner"></div>
+   <div class="search-title">Birileri aranıyor<span class="search-dots"></span></div>
+   <p class="search-subtitle" id="searchStatus">
+    Seninle sohbet etmek isteyen biri aranıyor.<br>
+    Birisi bulunduğunda otomatik bağlanacaksın.
+   </p>
+   <p class="info" id="searchTimer">Arama devam ediyor...</p>
+   <button class="btn secondary full" style="margin-top:30px" onclick="stopSearching()">Aramayı iptal et</button>
+  </div>
+ </div>
+</section>
+
+<!-- SESLİ GÖRÜŞME -->
+<section id="callScreen" class="screen">
+ <div class="home-wrap panel call-screen">
+  <h2>Sesli sohbet</h2>
+  <div class="call-avatar">🎙️</div>
+  <div class="call-name" id="partnerName">Yeni kullanıcı</div>
+  <div class="call-status" id="callStatus">Bağlantı kuruluyor...</div>
+
+  <audio id="remoteAudio" autoplay playsinline></audio>
+
+  <div class="call-controls">
+   <button class="btn mic-btn" id="muteButton" onclick="toggleMute()">🎙️ Mikrofonu kapat</button>
+   <button class="btn next-btn" onclick="nextPerson()">Sonraki kişi →</button>
+   <button class="btn end-btn" onclick="endConversation()">Sohbeti bitir</button>
+  </div>
+  <p class="info">Sonraki butonu mevcut görüşmeyi bitirip yeni bir kişi arar.</p>
+ </div>
+</section>
+
+</main>
+
+<footer>ALO KİM O? © 2026 · Sesli sohbet platformu</footer>
+
+<script>
+/* SUPABASE BAĞLANTISI */
+const SUPABASE_URL = "https://iwetqhjjghsojkrmilxo.supabase.co";
+const SUPABASE_KEY = "sb_publishable_tosVRbDQMqIXV9FdU0dIjA_vo2icPDC";
+
+const db = window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+
+/* UYGULAMA DEĞİŞKENLERİ */
+let currentUser = null;
+let currentUsername = "";
+let searching = false;
+let inCall = false;
+let muted = false;
+let localStream = null;
+let peerConnection = null;
+let signalChannel = null;
+let currentMatchId = null;
+let partnerId = null;
+let pollTimer = null;
+let searchStartedAt = 0;
+let signalSubscriptionReady = false;
+let pendingCandidates = [];
+let processingSignal = false;
+let handledSignalIds = new Set();
+let currentSession = 0;
+
+/* KULLANICI ADI */
+function makeEmail(username){
+ return username.toLowerCase()+"@alo-kim-o.local";
+}
+
+function validUsername(username){
+ return /^[a-zA-Z0-9_]{3,20}$/.test(username);
+}
+
+/* EKRAN YÖNETİMİ */
+function showScreen(id){
+ document.querySelectorAll(".screen").forEach(s=>s.classList.remove("active"));
+ document.getElementById(id).classList.add("active");
+}
+
+function showAuth(type){
+ const login = type === "login";
+ document.getElementById("loginTab").classList.toggle("active",login);
+ document.getElementById("registerTab").classList.toggle("active",!login);
+ document.getElementById("authButton").textContent = login ? "Giriş yap" : "Hesap oluştur";
+ document.getElementById("password").autocomplete = login ? "current-password" : "new-password";
+ document.getElementById("authForm").dataset.mode = type;
+ document.getElementById("authMessage").textContent = "";
+}
+
+/* KAYIT VE GİRİŞ */
+document.getElementById("authForm").addEventListener("submit",async function(e){
+ e.preventDefault();
+
+ const username = document.getElementById("username").value.trim();
+ const password = document.getElementById("password").value;
+ const mode = this.dataset.mode || "login";
+ const message = document.getElementById("authMessage");
+ const button = document.getElementById("authButton");
+
+ if(!validUsername(username)){
+  message.className = "error";
+  message.textContent = "Kullanıcı adı 3-20 karakter olmalı. Harf, rakam ve alt çizgi kullan.";
+  return;
+ }
+
+ if(password.length < 6){
+  message.className = "error";
+  message.textContent = "Şifre en az 6 karakter olmalı.";
+  return;
+ }
+
+ button.disabled = true;
+ button.textContent = "İşlem yapılıyor...";
+
+ try{
+  const email = makeEmail(username);
+  let result;
+
+  if(mode === "register"){
+   result = await db.auth.signUp({
+    email,
+    password,
+    options:{data:{username}}
+   });
+  }else{
+   result = await db.auth.signInWithPassword({email,password});
+  }
+
+  if(result.error) throw result.error;
+
+  if(!result.data.session){
+   throw new Error("Otomatik giriş yapılamadı. Supabase'te e-posta onayının kapalı olduğunu kontrol et.");
+  }
+
+  currentUser = result.data.user;
+  currentUsername = username;
+  await enterHome();
+
+ }catch(err){
+  message.className = "error";
+  message.textContent = readableError(err.message);
+ }finally{
+  button.disabled = false;
+  button.textContent = mode === "login" ? "Giriş yap" : "Hesap oluştur";
+ }
+});
+
+function readableError(message){
+ if(!message) return "Bir hata oluştu.";
+ const m = message.toLowerCase();
+ if(m.includes("already registered")) return "Bu kullanıcı adı zaten kullanılıyor.";
+ if(m.includes("invalid login")) return "Kullanıcı adı veya şifre hatalı.";
+ if(m.includes("rate limit")) return "Çok fazla deneme yapıldı. Bir süre sonra tekrar dene.";
+ if(m.includes("email")) return "Supabase e-posta onay ayarını kontrol et.";
+ return message;
+}
+
+/* OTURUM */
+async function enterHome(){
+ if(!currentUser) return;
+
+ currentUsername =
+  currentUser.user_metadata?.username ||
+  currentUser.email?.split("@")[0] ||
+  "Kullanıcı";
+
+ document.getElementById("welcomeName").textContent = currentUsername;
+ document.getElementById("headerUser").textContent = "@"+currentUsername;
+ showScreen("homeScreen");
+}
+
+async function logout(){
+ await stopAll();
+ await db.auth.signOut();
+ currentUser = null;
+ currentUsername = "";
+ document.getElementById("headerUser").textContent = "Sesli sohbet dünyasına hoş geldin";
+ showScreen("authScreen");
+}
+
+db.auth.getSession().then(({data})=>{
+ if(data.session){
+  currentUser = data.session.user;
+  enterHome();
+ }
+});
+
+db.auth.onAuthStateChange((event,session)=>{
+ if(event === "SIGNED_IN" && session && !currentUser){
+  currentUser = session.user;
+  enterHome();
+ }
+});
+
+/* MİKROFON İZNİ */
+async function getMicrophone(){
+ if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+  throw new Error("Mikrofon için HTTPS bağlantısı ve güncel tarayıcı gerekli.");
+ }
+
+ if(!localStream){
+  localStream = await navigator.mediaDevices.getUserMedia({
+   audio:{
+    echoCancellation:true,
+    noiseSuppression:true,
+    autoGainControl:true
+   },
+   video:false
+  });
+ }
+}
+
+/* ARAMA BAŞLAT */
+async function startSearching(){
+ if(!currentUser || searching || inCall) return;
+
+ currentSession++;
+ const session = currentSession;
+ searching = true;
+ searchStartedAt = Date.now();
+
+ document.getElementById("searchStatus").textContent =
+  "Mikrofon hazırlanıyor...";
+
+ showScreen("searchScreen");
+
+ try{
+  await getMicrophone();
+
+  if(session !== currentSession) return;
+
+  document.getElementById("searchStatus").textContent =
+   "Seninle sohbet etmek isteyen biri aranıyor.";
+
+  pollForMatch(session);
+ }catch(err){
+  searching = false;
+  document.getElementById("searchStatus").textContent = err.message;
+  setTimeout(()=>{
+   if(!searching && !inCall) showScreen("homeScreen");
+  },3000);
+ }
+}
+
+/* EŞLEŞME KUYRUĞUNU KONTROL ET */
+async function pollForMatch(session){
+ if(!searching || session !== currentSession) return;
+
+ try{
+  const {data,error} = await db.rpc("find_voice_match");
+
+  if(error) throw error;
+
+  if(!searching || session !== currentSession) return;
+
+  const result = Array.isArray(data) ? data[0] : data;
+
+  if(result && result.matched && result.match_id && result.partner_id){
+   await matchedWith(result.match_id,result.partner_id,session);
+   return;
+  }
+
+ }catch(err){
+  console.error("Eşleşme hatası:",err);
+  document.getElementById("searchStatus").textContent =
+   "Bağlantı kontrol ediliyor. Tekrar deneniyor...";
+ }
+
+ if(searching && session === currentSession){
+  const seconds = Math.floor((Date.now()-searchStartedAt)/1000);
+  document.getElementById("searchTimer").textContent =
+   "Arama süresi: "+seconds+" saniye";
+
+  pollTimer = setTimeout(()=>pollForMatch(session),2000);
+ }
+}
+
+/* EŞLEŞME BULUNDU */
+async function matchedWith(matchId,partner,session){
+ if(!searching || session !== currentSession) return;
+
+ searching = false;
+ clearTimeout(pollTimer);
+
+ currentMatchId = matchId;
+ partnerId = partner;
+ inCall = true;
+ signalSubscriptionReady = false;
+ pendingCandidates = [];
+ handledSignalIds = new Set();
+
+ showScreen("callScreen");
+
+ document.getElementById("partnerName").textContent = "Yeni kullanıcı";
+ document.getElementById("callStatus").textContent =
+  "Diğer kullanıcıya bağlanılıyor...";
+
+ await setupPeerConnection();
+
+ if(session !== currentSession || !inCall) return;
+
+ await setupSignalChannel(matchId,session);
+}
+
+/* WEBRTC BAĞLANTISI */
+async function setupPeerConnection(){
+ peerConnection = new RTCPeerConnection({
+  iceServers:[
+   {urls:"stun:stun.l.google.com:19302"},
+   {urls:"stun:stun1.l.google.com:19302"}
+  ]
+ });
+
+ localStream.getTracks().forEach(track=>{
+  peerConnection.addTrack(track,localStream);
+ });
+
+ peerConnection.onicecandidate = async event=>{
+  if(event.candidate && inCall && currentMatchId){
+   await sendSignal({
+    type:"candidate",
+    candidate:event.candidate
+   });
+  }
+ };
+
+ peerConnection.ontrack = event=>{
+  const audio = document.getElementById("remoteAudio");
+  audio.srcObject = event.streams[0];
+  audio.play().catch(()=>{});
+  document.getElementById("callStatus").textContent =
+   "Sesli görüşme başladı.";
+ };
+
+ peerConnection.onconnectionstatechange = ()=>{
+  if(!peerConnection) return;
+
+  const state = peerConnection.connectionState;
+
+  if(state === "connected"){
+   document.getElementById("callStatus").textContent =
+    "Karşı tarafla bağlantı kuruldu.";
+  }else if(state === "failed"){
+   document.getElementById("callStatus").textContent =
+    "Bağlantı kurulamadı. Sonraki kişiyi deneyebilirsin.";
+  }else if(state === "disconnected"){
+   document.getElementById("callStatus").textContent =
+    "Bağlantı kesildi. Bekleniyor...";
+  }
+ };
+}
+
+/* SİNYAL KANALI */
+async function setupSignalChannel(matchId,session){
+ signalChannel = db.channel("direct-match-"+matchId);
+
+ signalChannel
+  .on("postgres_changes",{
+   event:"INSERT",
+   schema:"public",
+   table:"direct_voice_signals",
+   filter:"match_id=eq."+matchId
+  },async event=>{
+   if(session !== currentSession || !inCall) return;
+   await handleSignal(event.new);
+  })
+  .subscribe(async status=>{
+   if(status === "SUBSCRIBED"){
+    signalSubscriptionReady = true;
+
+    document.getElementById("callStatus").textContent =
+     "Ses bağlantısı hazırlanıyor...";
+
+    if(currentUser.id < partnerId){
+     await makeOffer();
+    }
+   }else if(status === "CHANNEL_ERROR"){
+    document.getElementById("callStatus").textContent =
+     "Sinyal bağlantısı kurulamadı. Supabase Realtime ayarını kontrol et.";
+   }
+  });
+}
+
+/* SİNYAL GÖNDER */
+async function sendSignal(payload){
+ if(!currentMatchId || !partnerId || !currentUser) return;
+
+ const {error} = await db.from("direct_voice_signals").insert({
+  match_id:currentMatchId,
+  sender_id:currentUser.id,
+  receiver_id:partnerId,
+  payload
+ });
+
+ if(error) console.error("Sinyal gönderme hatası:",error.message);
+}
+
+/* BAĞLANTI TEKLİFİ */
+async function makeOffer(){
+ if(!peerConnection || !inCall) return;
+ if(peerConnection.signalingState !== "stable") return;
+
+ try{
+  const offer = await peerConnection.createOffer();
+  await peerConnection.setLocalDescription(offer);
+
+  await sendSignal({
+   type:"offer",
+   sdp:peerConnection.localDescription
+  });
+ }catch(err){
+  console.error("Teklif hatası:",err);
+ }
+}
+
+/* GELEN SİNYALLER */
+async function handleSignal(row){
+ if(!row || !currentUser || row.receiver_id !== currentUser.id) return;
+ if(row.sender_id !== partnerId) return;
+ if(handledSignalIds.has(row.id)) return;
+
+ handledSignalIds.add(row.id);
+
+ const payload = row.payload;
+ if(!payload || !peerConnection) return;
+
+ try{
+  if(payload.type === "offer"){
+   await peerConnection.setRemoteDescription(
+    new RTCSessionDescription(payload.sdp)
+   );
+
+   await flushCandidates();
+
+   const answer = await peerConnection.createAnswer();
+   await peerConnection.setLocalDescription(answer);
+
+   await sendSignal({
+    type:"answer",
+    sdp:peerConnection.localDescription
+   });
+  }
+
+  else if(payload.type === "answer"){
+   if(peerConnection.signalingState === "have-local-offer"){
+    await peerConnection.setRemoteDescription(
+     new RTCSessionDescription(payload.sdp)
+    );
+    await flushCandidates();
+   }
+  }
+
+  else if(payload.type === "candidate"){
+   const candidate = new RTCIceCandidate(payload.candidate);
+
+   if(peerConnection.remoteDescription){
+    await peerConnection.addIceCandidate(candidate);
+   }else{
+    pendingCandidates.push(candidate);
+   }
+  }
+
+ }catch(err){
+  console.error("Sinyal işleme hatası:",err);
+ }
+}
+
+async function flushCandidates(){
+ if(!peerConnection || !peerConnection.remoteDescription) return;
+
+ const queue = [...pendingCandidates];
+ pendingCandidates = [];
+
+ for(const candidate of queue){
+  try{
+   await peerConnection.addIceCandidate(candidate);
+  }catch(err){
+   console.error("ICE adayı eklenemedi:",err);
+  }
+ }
+}
+
+/* MİKROFON KONTROLÜ */
+function toggleMute(){
+ if(!localStream) return;
+
+ muted = !muted;
+
+ localStream.getAudioTracks().forEach(track=>{
+  track.enabled = !muted;
+ });
+
+ const button = document.getElementById("muteButton");
+ button.textContent = muted ? "🔇 Mikrofonu aç" : "🎙️ Mikrofonu kapat";
+ button.classList.toggle("muted",muted);
+}
+
+/* ARAMAYI İPTAL ET */
+async function stopSearching(){
+ if(!searching) return;
+
+ searching = false;
+ currentSession++;
+ clearTimeout(pollTimer);
+
+ try{
+  await db.rpc("leave_voice_match");
+ }catch(err){
+  console.error(err);
+ }
+
+ stopMicrophone();
+ showScreen("homeScreen");
+}
+
+/* SONRAKİ KİŞİ */
+async function nextPerson(){
+ await stopAll();
+ await startSearching();
+}
+
+/* GÖRÜŞMEYİ BİTİR */
+async function endConversation(){
+ await stopAll();
+ showScreen("homeScreen");
+}
+
+/* TÜM BAĞLANTILARI TEMİZLE */
+async function stopAll(){
+ currentSession++;
+ searching = false;
+ inCall = false;
+
+ clearTimeout(pollTimer);
+ pollTimer = null;
+
+ if(signalChannel){
+  try{await db.removeChannel(signalChannel)}catch(err){}
+  signalChannel = null;
+ }
+
+ signalSubscriptionReady = false;
+
+ if(peerConnection){
+  peerConnection.ontrack = null;
+  peerConnection.onicecandidate = null;
+  peerConnection.close();
+  peerConnection = null;
+ }
+
+ const audio = document.getElementById("remoteAudio");
+ audio.pause();
+ audio.srcObject = null;
+
+ stopMicrophone();
+
+ const oldMatchId = currentMatchId;
+ currentMatchId = null;
+ partnerId = null;
+ pendingCandidates = [];
+ handledSignalIds = new Set();
+
+ try{
+  await db.rpc("leave_voice_match");
+ }catch(err){
+  console.error("Eşleşmeden çıkış hatası:",err);
+ }
+
+ muted = false;
+ document.getElementById("muteButton").textContent = "🎙️ Mikrofonu kapat";
+ document.getElementById("muteButton").classList.remove("muted");
+}
+
+function stopMicrophone(){
+ if(localStream){
+  localStream.getTracks().forEach(track=>track.stop());
+  localStream = null;
+ }
+}
+
+/* SAYFA KAPANIRKEN */
+window.addEventListener("beforeunload",()=>{
+ if(localStream){
+  localStream.getTracks().forEach(track=>track.stop());
+ }
+ if(peerConnection) peerConnection.close();
+});
+</script>
+</body>
+</html>
+
