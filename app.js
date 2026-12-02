@@ -165,7 +165,7 @@ async function loadUser() {
 /* Mikrofon sohbetler arasında açık kalır. */
 async function getMicrophone() {
   const existingTrack = stream?.getAudioTracks().find(
-    track => track.readyState === "live" && !track.muted
+    track => track.readyState === "live"
   );
 
   if (existingTrack) {
@@ -361,7 +361,7 @@ async function setupPeer(matchId, partnerId, partnerName) {
   // Her yeni görüşmede canlı mikrofon izini yeniden doğrula ve göndericiye ekle.
   const microphoneTracks = stream?.getAudioTracks() || [];
   const microphoneTrack = microphoneTracks.find(
-    track => track.readyState === "live" && !track.muted
+    track => track.readyState === "live"
   );
 
   if (!microphoneTrack) {
@@ -382,18 +382,7 @@ async function setupPeer(matchId, partnerId, partnerName) {
   microphoneTrack.onunmute = () => console.log("Mikrofon track ses göndermeye devam ediyor");
   microphoneTrack.onended = () => console.error("Mikrofon track sona erdi");
 
-  // Gönderici durumunu bağlantı boyunca izle.
-  pc.oniceconnectionstatechange = () => {
-    console.log("ICE bağlantı durumu:", pc.iceConnectionState);
-  };
-
-  pc.onicegatheringstatechange = () => {
-    console.log("ICE aday toplama:", pc.iceGatheringState);
-  };
-
-  pc.onconnectionstatechange = () => {
-    console.log("WebRTC bağlantı durumu:", pc.connectionState);
-  };
+  // Mobilde tek yönlü ses sorununu ölçmek için gerçek WebRTC istatistikleri.
 
   document.getElementById("partnerName").textContent =
     partnerName || "Yeni arkadaş";
@@ -441,6 +430,40 @@ async function setupPeer(matchId, partnerId, partnerName) {
   };
 
   audio.oncanplay = playRemoteAudio;
+
+  // Telefonda ekranda mikrofon gönderimi ve bağlantı kalitesi görünür.
+  const audioCard = document.querySelector("#chat .audio-card");
+  const originalAudioCardText = audioCard?.textContent || "Ses bağlantısı aktif";
+  session.statsTimer = setInterval(async () => {
+    if (session.closed || activeSession !== session) return;
+    try {
+      const stats = await pc.getStats();
+      let sent = 0;
+      let received = 0;
+      let rtt = null;
+      stats.forEach(report => {
+        if (report.type === "outbound-rtp" && report.kind === "audio" && !report.isRemote) {
+          sent = report.bytesSent || 0;
+        }
+        if (report.type === "inbound-rtp" && report.kind === "audio" && !report.isRemote) {
+          received = report.bytesReceived || 0;
+        }
+        if (report.type === "candidate-pair" && report.state === "succeeded" && report.nominated) {
+          rtt = report.currentRoundTripTime;
+        }
+      });
+      const track = stream?.getAudioTracks()[0];
+      if (audioCard) {
+        audioCard.textContent =
+          "Mikrofon: " + (track ? track.readyState + (track.enabled ? " / açık" : " / kapalı") : "yok") +
+          " · Gönderilen: " + sent + " B · Alınan: " + received + " B" +
+          " · ICE: " + pc.iceConnectionState +
+          (rtt !== null ? " · RTT: " + Math.round(rtt * 1000) + " ms" : "");
+      }
+    } catch (error) {
+      console.warn("Ses istatistikleri okunamadı:", error);
+    }
+  }, 2000);
 
   pc.onicecandidate = event => {
     if (event.candidate && activeSession === session && !session.closed) {
@@ -631,6 +654,7 @@ async function cleanupSession() {
   session.closed = true;
 
   clearInterval(session.pollTimer);
+  clearInterval(session.statsTimer);
   clearTimeout(session.failureTimer);
 
   if (session.pc) {
