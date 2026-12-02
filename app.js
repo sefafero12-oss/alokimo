@@ -164,18 +164,22 @@ async function loadUser() {
 
 /* Mikrofon sohbetler arasında açık kalır. */
 async function getMicrophone() {
-  const existingTrack = stream?.getAudioTracks().find(
-    track => track.readyState === "live"
-  );
+  // Her yeni aramada eski mobil mikrofon izini yeniden kullanma.
+  // Bazı telefon tarayıcıları görüşme kapandıktan sonra eski izi canlı
+  // gösterse de ses örneklerini göndermeyi bırakabiliyor.
+  const oldStream = stream;
+  stream = null;
 
-  if (existingTrack) {
-    existingTrack.enabled = !muted;
-    return;
+  if (oldStream) {
+    oldStream.getTracks().forEach(track => {
+      track.onmute = null;
+      track.onunmute = null;
+      track.onended = null;
+      track.stop();
+    });
   }
 
-  // Telefonda önceki görüşmeden kalan sessiz/bitmiş mikrofon izini yenile.
-  const oldStream = stream;
-  stream = await navigator.mediaDevices.getUserMedia({
+  const freshStream = await navigator.mediaDevices.getUserMedia({
     audio: {
       echoCancellation: true,
       noiseSuppression: true,
@@ -185,16 +189,21 @@ async function getMicrophone() {
     video: false
   });
 
-  stream.getAudioTracks().forEach(track => {
-    track.enabled = !muted;
-    track.onmute = () => console.warn("Mikrofon kaynağı sustu:", track.readyState);
-    track.onunmute = () => console.log("Mikrofon kaynağı yeniden açıldı");
-    track.onended = () => console.error("Mikrofon izi sona erdi");
-  });
+  const freshTrack = freshStream.getAudioTracks().find(
+    track => track.readyState === "live"
+  );
 
-  if (oldStream && oldStream !== stream) {
-    oldStream.getTracks().forEach(track => track.stop());
+  if (!freshTrack) {
+    freshStream.getTracks().forEach(track => track.stop());
+    throw new Error("Telefon mikrofonundan canlı ses alınamadı.");
   }
+
+  freshTrack.enabled = !muted;
+  freshTrack.onmute = () => console.warn("Mikrofon kaynağı sustu");
+  freshTrack.onunmute = () => console.log("Mikrofon kaynağı yeniden açıldı");
+  freshTrack.onended = () => console.error("Mikrofon izi sona erdi");
+
+  stream = freshStream;
 }
 
 /* Her sohbetin sinyali kendi oturumuna gönderilir. */
@@ -249,7 +258,12 @@ async function processSignal(session, row) {
     }
 
     else if (payload.type === "offer") {
-      if (pc.signalingState !== "stable") return;
+      // Bu oturumda kabul edilemeyecek eski/çakışan teklifi tekrar tekrar
+      // kuyruğa sokma; aynı sinyalin işlenmesini sonlandır.
+      if (pc.signalingState !== "stable") {
+        session.seen.add(row.id);
+        return;
+      }
 
       await pc.setRemoteDescription(
         new RTCSessionDescription(payload.offer)
@@ -381,10 +395,17 @@ async function setupPeer(matchId, partnerId, partnerName) {
   microphoneTrack.enabled = !muted;
   const microphoneSender = pc.addTrack(microphoneTrack, stream);
 
+  // Gönderici transceiver'ının yönünü açıkça çift yönlü yap.
+  const audioTransceiver = pc.getTransceivers().find(
+    transceiver => transceiver.sender === microphoneSender
+  );
+  if (audioTransceiver) audioTransceiver.direction = "sendrecv";
+
   console.log("Mikrofon gönderici hazır:", {
     trackState: microphoneTrack.readyState,
     enabled: microphoneTrack.enabled,
-    muted: microphoneTrack.muted
+    muted: microphoneTrack.muted,
+    direction: audioTransceiver?.direction
   });
 
   microphoneTrack.onmute = () => console.warn("Mikrofon track sustu");
