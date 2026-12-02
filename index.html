@@ -1,1 +1,285 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#09090c" />
+  <title>Alo Kim O? — Sesinle tanış</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    :root{--bg:#09090c;--panel:#121217;--panel2:#19191f;--red:#f12d3b;--red2:#ff4854;--text:#f7f7f8;--muted:#9696a2;--line:#292932;--green:#35c98a}
+    *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% -20%,#351016 0,transparent 48%),var(--bg);color:var(--text);font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;min-height:100vh}
+    button,input{font:inherit}button{cursor:pointer;border:0}button:disabled{opacity:.45;cursor:not-allowed}
+    .wrap{width:min(1100px,calc(100% - 32px));margin:auto;padding:24px 0 60px}
+    header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 0 30px}
+    .logo{font-weight:1000;letter-spacing:-1.8px;font-size:clamp(24px,4vw,34px);color:#fff}.logo span{color:var(--red)}
+    .tag{color:var(--muted);font-size:12px;letter-spacing:2px;text-transform:uppercase;margin-top:3px}
+    .userbar{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:13px}
+    .avatar{width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,var(--red),#79121d);display:grid;place-items:center;font-weight:800;color:white}
+    .hero{text-align:center;padding:28px 12px 30px}.eyebrow{color:var(--red2);font-size:12px;font-weight:800;letter-spacing:3px;text-transform:uppercase}
+    h1{font-size:clamp(36px,7vw,68px);letter-spacing:-3px;line-height:1.02;margin:14px 0 12px;font-weight:950}
+    h1 em{font-style:normal;color:var(--red)}.sub{color:var(--muted);max-width:560px;margin:0 auto;line-height:1.65}
+    .grid{display:grid;grid-template-columns:1.05fr .95fr;gap:18px;margin-top:22px}
+    .card{background:linear-gradient(180deg,#17171d,#101015);border:1px solid var(--line);border-radius:22px;padding:22px;box-shadow:0 18px 60px #0005}
+    .card h2{font-size:18px;margin:0 0 6px}.desc{font-size:13px;color:var(--muted);margin:0 0 18px;line-height:1.5}
+    .field{display:flex;flex-direction:column;gap:7px;margin:12px 0}.field label{font-size:12px;color:#b9b9c2;font-weight:700}
+    input{width:100%;background:#0b0b0f;color:white;border:1px solid #30303a;border-radius:12px;padding:13px 14px;outline:none}
+    input:focus{border-color:var(--red)}input::placeholder{color:#666672}
+    .btn{padding:13px 16px;border-radius:12px;font-weight:800;transition:.18s}.primary{background:linear-gradient(135deg,var(--red),#bd1525);color:white;box-shadow:0 8px 24px #e3223533}.primary:hover{filter:brightness(1.1);transform:translateY(-1px)}
+    .secondary{background:#24242c;color:#eee;border:1px solid #393943}.secondary:hover{background:#30303a}
+    .ghost{background:transparent;color:#bbb;border:1px solid var(--line);padding:9px 12px;border-radius:10px}
+    .actions{display:flex;gap:10px;flex-wrap:wrap}.actions .btn{flex:1}
+    .wide{width:100%}.divider{height:1px;background:var(--line);margin:18px 0}
+    .auth{max-width:460px;margin:22px auto}.auth-tabs{display:flex;background:#0b0b0f;border:1px solid var(--line);border-radius:12px;padding:4px;margin-bottom:18px}.auth-tabs button{flex:1;background:transparent;color:var(--muted);padding:10px;border-radius:9px;font-weight:700}.auth-tabs button.active{background:#2a1519;color:#fff}
+    .status{font-size:13px;color:var(--muted);min-height:20px;margin-top:12px;line-height:1.5}.status.error{color:#ff6872}.status.ok{color:var(--green)}
+    .roomlist{display:flex;flex-direction:column;gap:9px;max-height:310px;overflow:auto}.room{display:flex;align-items:center;justify-content:space-between;gap:12px;background:#0c0c11;border:1px solid var(--line);padding:12px;border-radius:13px}.room strong{display:block;font-size:14px}.room small{color:var(--muted)}
+    .pill{font-size:10px;letter-spacing:.7px;color:#ff8790;background:#3a151b;padding:5px 8px;border-radius:30px;font-weight:800}
+    .voicebox{display:none;margin-top:18px;border:1px solid #4a2026;background:linear-gradient(135deg,#211014,#111116);border-radius:20px;padding:20px}
+    .voicebox.show{display:block}.voice-top{display:flex;align-items:center;justify-content:space-between;gap:10px}.live{color:#ff7781;font-size:11px;font-weight:900;letter-spacing:1.5px}.pulse{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--green);margin-right:7px;box-shadow:0 0 12px var(--green)}
+    .voice-center{text-align:center;padding:25px 0}.big-avatar{width:76px;height:76px;border-radius:50%;margin:0 auto 12px;background:radial-gradient(circle at 30% 20%,#ff6b75,var(--red) 45%,#68101a);display:grid;place-items:center;font-size:27px;font-weight:900;box-shadow:0 0 40px #f12d3b44}
+    .voice-controls{display:flex;justify-content:center;gap:10px;flex-wrap:wrap}.mic{background:#292931;color:white}.mic.off{background:#5b1c25;color:#ffb1b6}.danger{background:#4a171e;color:#ff9da4}
+    .hidden{display:none!important}.foot{text-align:center;color:#696974;font-size:11px;margin-top:28px;line-height:1.6}
+    @media(max-width:760px){.grid{grid-template-columns:1fr}.wrap{width:min(100% - 22px,560px)}header{padding-bottom:16px}.hero{padding-top:20px}h1{letter-spacing:-2px}.card{padding:18px}}
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div><div class="logo">ALO <span>KİM O?</span></div><div class="tag">Sesinle tanış</div></div>
+    <div class="userbar hidden" id="userBar"><div class="avatar" id="userAvatar">A</div><span id="userName">Kullanıcı</span><button class="ghost" id="logoutBtn">Çıkış</button></div>
+  </header>
 
+  <section class="hero">
+    <div class="eyebrow">Yalnızca ses. Gerçek sohbet.</div>
+    <h1>Bir ses, bin <em>ihtimal.</em></h1>
+    <p class="sub">Yeni insanlarla sesli tanış. İstersen rastgele eşleş, istersen kendi odanı kur ve arkadaşlarını davet et.</p>
+  </section>
+
+  <section id="authSection" class="card auth">
+    <div class="auth-tabs"><button id="loginTab" class="active">Giriş yap</button><button id="signupTab">Hesap oluştur</button></div>
+    <form id="authForm">
+      <div class="field"><label>E-posta</label><input id="email" type="email" placeholder="ornek@mail.com" autocomplete="email" required></div>
+      <div class="field"><label>Şifre</label><input id="password" type="password" placeholder="En az 6 karakter" minlength="6" autocomplete="current-password" required></div>
+      <div class="field hidden" id="nameField"><label>Kullanıcı adı</label><input id="displayName" maxlength="24" placeholder="Nasıl hitap edelim?"></div>
+      <button class="btn primary wide" id="authSubmit" type="submit">Giriş yap</button>
+    </form>
+    <div class="status" id="authStatus">Devam etmek için hesabına giriş yap.</div>
+  </section>
+
+  <main id="appSection" class="hidden">
+    <div class="grid">
+      <section class="card">
+        <h2>Hemen sohbete başla</h2><p class="desc">Mikrofon izni ver ve rastgele bir sesli sohbete katıl.</p>
+        <button class="btn primary wide" id="randomBtn">✦ Rastgele sesli eşleş</button>
+        <div class="status" id="randomStatus">Kamera kullanılmaz. Yalnızca mikrofon bağlantısı kurulur.</div>
+        <div class="divider"></div>
+        <h2>Kendi odanı kur</h2><p class="desc">Bir oda adı belirle. Oluşan oda kodunu arkadaşlarınla paylaş.</p>
+        <div class="field"><label>Oda adı</label><input id="roomName" maxlength="36" placeholder="Örn. Gece sohbeti"></div>
+        <button class="btn secondary wide" id="createRoomBtn">＋ Oda oluştur</button>
+        <div class="divider"></div>
+        <h2>Kodla odaya katıl</h2>
+        <div class="field"><label>Oda kodu</label><input id="roomCode" maxlength="8" placeholder="Örn. A7K2Q9" style="text-transform:uppercase"></div>
+        <button class="btn secondary wide" id="joinCodeBtn">Odaya katıl</button>
+      </section>
+
+      <section class="card">
+        <h2>Açık odalar</h2><p class="desc">Katılabileceğin odaları keşfet.</p>
+        <div class="roomlist" id="roomList"><div class="status">Odalar yükleniyor...</div></div>
+        <div class="divider"></div>
+        <button class="btn secondary wide" id="refreshRoomsBtn">↻ Listeyi yenile</button>
+        <div class="status" id="roomsStatus"></div>
+      </section>
+    </div>
+
+    <section class="voicebox" id="voiceBox">
+      <div class="voice-top"><span class="live"><span class="pulse"></span>SES OTURUMU AKTİF</span><span class="pill" id="activeRoomCode">ODA</span></div>
+      <div class="voice-center"><div class="big-avatar" id="voiceAvatar">?</div><strong id="voiceTitle">Odaya bağlanıyorsun...</strong><div class="status" id="voiceStatus">Mikrofon hazırlanıyor.</div></div>
+      <div class="voice-controls">
+        <button class="btn mic" id="micBtn">🎙 Mikrofon açık</button>
+        <button class="btn secondary" id="copyCodeBtn">Kodu kopyala</button>
+        <button class="btn danger" id="leaveBtn">Sohbetten ayrıl</button>
+      </div>
+    </section>
+  </main>
+  <div class="foot">Alo Kim O? • Saygılı ve güvenli sohbet et. Rahatsız edici davranışları bildirebileceğin bir sistem yayına almadan önce eklenmelidir.<br>Bu sürüm prototiptir; gerçek kullanıcılar arası ses için HTTPS, Supabase kurulumu ve mikrofon izni gerekir.</div>
+</div>
+
+<script>
+/*
+  SUPABASE KURULUMU
+  1) Aşağıdaki SUPABASE_URL ve SUPABASE_ANON_KEY alanlarını kendi projenle doldur.
+  2) Supabase SQL Editor'de şu SQL'i çalıştır:
+
+  create table if not exists public.rooms (
+    id uuid primary key default gen_random_uuid(),
+    code text unique not null,
+    name text not null,
+    owner_id uuid not null references auth.users(id) on delete cascade,
+    room_type text not null default 'private',
+    created_at timestamptz not null default now()
+  );
+  alter table public.rooms enable row level security;
+  create policy "Authenticated users can view rooms" on public.rooms
+    for select to authenticated using (true);
+  create policy "Users can create their own rooms" on public.rooms
+    for insert to authenticated with check (auth.uid() = owner_id);
+  create policy "Owners can delete their rooms" on public.rooms
+    for delete to authenticated using (auth.uid() = owner_id);
+
+  Supabase Dashboard > Database > Replication/Realtime bölümünde Realtime açık olmalı.
+  Auth > URL Configuration bölümüne sitenin Vercel adresini ekle.
+  Bu dosyada WebRTC sinyalleşmesi Supabase Realtime Broadcast üzerinden yapılır.
+*/
+const SUPABASE_URL = "PASTE_YOUR_SUPABASE_PROJECT_URL";
+const SUPABASE_ANON_KEY = "PASTE_YOUR_SUPABASE_PUBLISHABLE_OR_ANON_KEY";
+const configured = SUPABASE_URL.startsWith("https://") && !SUPABASE_ANON_KEY.includes("PASTE_");
+const sb = configured ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
+
+const $ = id => document.getElementById(id);
+let mode = "login", currentUser = null, currentProfileName = "";
+let activeChannel = null, localStream = null, activeRoom = null, isMicOn = true;
+const peers = new Map();
+const rtcConfig = { iceServers: [{urls:"stun:stun.l.google.com:19302"}] };
+
+function status(id,msg,type=""){const el=$(id);el.textContent=msg;el.className="status "+type}
+function makeCode(){return Math.random().toString(36).slice(2,8).toUpperCase()}
+function setMode(next){mode=next;$("loginTab").classList.toggle("active",mode==="login");$("signupTab").classList.toggle("active",mode==="signup");$("nameField").classList.toggle("hidden",mode!=="signup");$("authSubmit").textContent=mode==="login"?"Giriş yap":"Hesap oluştur";status("authStatus",mode==="login"?"Hesabına giriş yap.":"Yeni hesabını oluştur.")}
+$("loginTab").onclick=()=>setMode("login");$("signupTab").onclick=()=>setMode("signup");
+
+async function showSession(user){
+  currentUser=user;
+  if(!user){$("authSection").classList.remove("hidden");$("appSection").classList.add("hidden");$("userBar").classList.add("hidden");return}
+  currentProfileName=user.user_metadata?.display_name || user.email?.split("@")[0] || "Kullanıcı";
+  $("userName").textContent=currentProfileName;$("userAvatar").textContent=currentProfileName.slice(0,1).toUpperCase();
+  $("authSection").classList.add("hidden");$("appSection").classList.remove("hidden");$("userBar").classList.remove("hidden");
+  await loadRooms();
+}
+$("authForm").addEventListener("submit",async e=>{
+  e.preventDefault();
+  if(!sb){status("authStatus","Önce dosyanın içindeki Supabase URL ve anahtarını eklemelisin.","error");return}
+  const email=$("email").value.trim(),password=$("password").value;
+  $("authSubmit").disabled=true;status("authStatus","İşlem yapılıyor...");
+  try{
+    let result;
+    if(mode==="signup"){
+      const displayName=$("displayName").value.trim();
+      if(!displayName)throw new Error("Kullanıcı adını yaz.");
+      result=await sb.auth.signUp({email,password,options:{data:{display_name:displayName}}});
+      if(result.error)throw result.error;
+      status("authStatus",result.data.session?"Hesabın oluşturuldu.":"Kayıt başarılı. E-postana gelen doğrulama bağlantısını aç, sonra giriş yap.","ok");
+      if(result.data.session)await showSession(result.data.user);
+    }else{
+      result=await sb.auth.signInWithPassword({email,password});
+      if(result.error)throw result.error;
+      await showSession(result.data.user);status("authStatus","Giriş başarılı.","ok");
+    }
+  }catch(err){status("authStatus",err.message||"Bir hata oluştu.","error")}
+  finally{$("authSubmit").disabled=false}
+});
+$("logoutBtn").onclick=async()=>{await leaveRoom();if(sb)await sb.auth.signOut();await showSession(null)};
+$("refreshRoomsBtn").onclick=loadRooms;
+
+async function loadRooms(){
+  if(!sb||!currentUser)return;
+  $("roomList").innerHTML='<div class="status">Odalar yükleniyor...</div>';
+  const {data,error}=await sb.from("rooms").select("id,code,name,room_type,created_at").order("created_at",{ascending:false}).limit(30);
+  if(error){$("roomList").innerHTML="";status("roomsStatus","Odalar alınamadı: "+error.message,"error");return}
+  $("roomList").innerHTML="";
+  if(!data?.length){$("roomList").innerHTML='<div class="status">Henüz açık oda yok. İlk odayı sen kur!</div>';return}
+  data.forEach(r=>{
+    const item=document.createElement("div");item.className="room";
+    const info=document.createElement("div");const strong=document.createElement("strong");strong.textContent=r.name;const small=document.createElement("small");small.textContent="Kod: "+r.code+" · "+(r.room_type==="random"?"Rastgele":"Özel oda");info.append(strong,small);
+    const btn=document.createElement("button");btn.className="btn secondary";btn.textContent="Katıl";btn.onclick=()=>joinRoom(r);item.append(info,btn);$("roomList").append(item);
+  });
+}
+async function createRoom(name,roomType="private"){
+  if(!sb)return status("roomsStatus","Supabase ayarları eksik. URL ve anahtarı index.html içine ekle.","error");
+  const room={code:makeCode(),name:name||"Yeni oda",owner_id:currentUser.id,room_type:roomType};
+  const {data,error}=await sb.from("rooms").insert(room).select().single();
+  if(error){status("roomsStatus","Oda oluşturulamadı: "+error.message,"error");return}
+  await loadRooms();await joinRoom(data);
+}
+$("createRoomBtn").onclick=()=>{const name=$("roomName").value.trim();if(!name)return status("roomsStatus","Lütfen oda adı yaz.","error");createRoom(name)};
+$("joinCodeBtn").onclick=async()=>{
+  const code=$("roomCode").value.trim().toUpperCase();if(!code)return status("roomsStatus","Oda kodunu yaz.","error");
+  const {data,error}=await sb.from("rooms").select("*").eq("code",code).maybeSingle();
+  if(error||!data)return status("roomsStatus","Bu kodla bir oda bulunamadı.","error");joinRoom(data);
+};
+$("randomBtn").onclick=async()=>{
+  if(!sb)return status("randomStatus","Supabase ayarları eksik. Önce bağlantı bilgilerini ekle.","error");
+  status("randomStatus","Uygun bir sesli oda aranıyor...");
+  const {data,error}=await sb.from("rooms").select("*").eq("room_type","random").order("created_at",{ascending:true}).limit(1);
+  if(error){status("randomStatus",error.message,"error");return}
+  if(data?.length){await joinRoom(data[0])}else{await createRoom("Rastgele sohbet","random")}
+};
+
+async function joinRoom(room){
+  if(!sb||!currentUser)return;
+  try{
+    await leaveRoom();
+    status("voiceStatus","Mikrofon izni bekleniyor...");
+    localStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
+    isMicOn=true;$("micBtn").textContent="🎙 Mikrofon açık";$("micBtn").classList.remove("off");
+    activeRoom=room;$("activeRoomCode").textContent=room.code;$("voiceTitle").textContent=room.name;$("voiceAvatar").textContent=room.name.slice(0,1).toUpperCase();
+    $("voiceBox").classList.add("show");$("voiceBox").scrollIntoView({behavior:"smooth",block:"center"});
+    const channelName="voice-room-"+room.code;
+    activeChannel=sb.channel(channelName,{config:{broadcast:{self:false},presence:{key:currentUser.id}}});
+    activeChannel.on("broadcast",{event:"signal"},({payload})=>handleSignal(payload));
+    activeChannel.on("presence",{event:"sync"},()=>{const state=activeChannel.presenceState();Object.keys(state).forEach(id=>{if(id!==currentUser.id&&id>currentUser.id&&!peers.has(id))sendOffer(id)})});
+    activeChannel.on("broadcast",{event:"hello"},({payload})=>{if(payload.from!==currentUser.id&&currentUser.id<payload.from&&!peers.has(payload.from))sendOffer(payload.from)});
+    await activeChannel.subscribe(async s=>{
+      if(s==="SUBSCRIBED"){
+        await activeChannel.track({name:currentProfileName,joined_at:new Date().toISOString()});
+        await activeChannel.send({type:"broadcast",event:"hello",payload:{from:currentUser.id}});
+        status("voiceStatus","Odaya bağlandın. Diğer katılımcıların bağlanması bekleniyor.","ok");
+      }
+    });
+  }catch(err){status("voiceStatus",err.message||"Mikrofon açılamadı. Tarayıcı izinlerini kontrol et.","error");}
+}
+function createPeer(peerId){
+  const pc=new RTCPeerConnection(rtcConfig);peers.set(peerId,pc);
+  localStream?.getTracks().forEach(t=>pc.addTrack(t,localStream));
+  pc.onicecandidate=e=>{if(e.candidate)sendSignal(peerId,{candidate:e.candidate})};
+  pc.ontrack=e=>{
+    let audio=document.getElementById("audio-"+peerId);
+    if(!audio){audio=document.createElement("audio");audio.id="audio-"+peerId;audio.autoplay=true;audio.playsInline=true;document.body.appendChild(audio)}
+    audio.srcObject=e.streams[0];audio.play().catch(()=>{});
+    status("voiceStatus","Ses bağlantısı kuruldu. İyi sohbetler!","ok");
+  };
+  pc.onconnectionstatechange=()=>{if(["failed","closed","disconnected"].includes(pc.connectionState)){pc.close();peers.delete(peerId)}};
+  return pc;
+}
+async function sendOffer(peerId){
+  const pc=createPeer(peerId);const offer=await pc.createOffer();await pc.setLocalDescription(offer);await sendSignal(peerId,{description:pc.localDescription});
+}
+async function sendSignal(to,data){if(activeChannel)await activeChannel.send({type:"broadcast",event:"signal",payload:{from:currentUser.id,to,data}})}
+async function handleSignal(msg){
+  if(!msg||msg.to!==currentUser.id||msg.from===currentUser.id)return;
+  let pc=peers.get(msg.from);if(!pc)pc=createPeer(msg.from);
+  try{
+    if(msg.data.description){
+      const desc=msg.data.description;
+      if(desc.type==="offer"){await pc.setRemoteDescription(desc);const answer=await pc.createAnswer();await pc.setLocalDescription(answer);await sendSignal(msg.from,{description:pc.localDescription})}
+      else if(desc.type==="answer"){await pc.setRemoteDescription(desc)}
+    }else if(msg.data.candidate){await pc.addIceCandidate(msg.data.candidate)}
+  }catch(e){console.warn("WebRTC signal error",e)}
+}
+$("micBtn").onclick=()=>{if(!localStream)return;isMicOn=!isMicOn;localStream.getAudioTracks().forEach(t=>t.enabled=isMicOn);$("micBtn").textContent=isMicOn?"🎙 Mikrofon açık":"🔇 Mikrofon kapalı";$("micBtn").classList.toggle("off",!isMicOn)};
+$("copyCodeBtn").onclick=async()=>{if(activeRoom){try{await navigator.clipboard.writeText(activeRoom.code);status("voiceStatus","Oda kodu kopyalandı.","ok")}catch(e){status("voiceStatus","Oda kodu: "+activeRoom.code)}}};
+async function leaveRoom(){
+  if(activeChannel){try{await activeChannel.untrack();await sb.removeChannel(activeChannel)}catch(e){}activeChannel=null}
+  peers.forEach(pc=>pc.close());peers.clear();
+  document.querySelectorAll("audio[id^='audio-']").forEach(a=>a.remove());
+  if(localStream){localStream.getTracks().forEach(t=>t.stop());localStream=null}
+  activeRoom=null;$("voiceBox").classList.remove("show");
+}
+$("leaveBtn").onclick=leaveRoom;
+
+(async()=>{
+  if(!configured){status("authStatus","Supabase ayarları eksik. index.html içindeki SUPABASE_URL ve SUPABASE_ANON_KEY alanlarını doldur.","error");return}
+  const {data:{session}}=await sb.auth.getSession();await showSession(session?.user||null);
+  sb.auth.onAuthStateChange((_event,session)=>showSession(session?.user||null));
+})();
+</script>
+</body>
+</html>
