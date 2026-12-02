@@ -1,4 +1,65 @@
 
+async function authenticate(){
+ const username=document.getElementById("username").value.trim();
+ const password=document.getElementById("password").value;
+ const error=document.getElementById("authError");
+
+ error.textContent="";
+
+ if(!username || password.length<6){
+  error.textContent="Kullanıcı adı ve en az 6 karakterli şifre gir.";
+  return;
+ }
+
+ if(mode==="register" && username.length<3){
+  error.textContent="Kullanıcı adı en az 3 karakter olmalı.";
+  return;
+ }
+
+ document.getElementById("authButton").disabled=true;
+
+ // Kullanıcı adını Supabase Auth için dahili giriş adresine dönüştür.
+ const internalEmail=username.toLowerCase()+"@alokimo.local";
+
+ try{
+  if(mode==="register"){
+   const {data,error:e}=await db.auth.signUp({
+    email:internalEmail,
+    password,
+    options:{
+     data:{
+      username,
+      gender
+     }
+    }
+   });
+
+   if(e) throw e;
+
+   if(data.session){
+    currentUser=data.user;
+    show("home");
+   }else{
+    error.textContent="Kayıt oluşturuldu. Şimdi giriş yapabilirsin.";
+    switchMode();
+   }
+  }else{
+   const {data,error:e}=await db.auth.signInWithPassword({
+    email:internalEmail,
+    password
+   });
+
+   if(e) throw e;
+
+   currentUser=data.user;
+   show("home");
+  }
+ }catch(e){
+  error.textContent=e.message;
+ }finally{
+  document.getElementById("authButton").disabled=false;
+ }
+}
 <!DOCTYPE html>
 <html lang="tr">
 <head>
